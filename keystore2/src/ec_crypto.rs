@@ -20,7 +20,7 @@ use keystore2_crypto::{
     aes_gcm_decrypt, aes_gcm_encrypt, ec_key_generate_key, ec_key_get0_public_key,
     ec_key_marshal_private_key, ec_key_parse_private_key, ec_point_oct_to_point,
     ec_point_point_to_oct, ecdh_compute_key, generate_salt, hkdf_expand, hkdf_extract, ECKey,
-    EcdhComputeKeyVersion, ZVec, AES_256_KEY_LENGTH,
+    EcdhComputeKeyVersion, ShaVariant, ZVec, AES_256_KEY_LENGTH,
 };
 
 /// Private key for ECDH encryption.
@@ -58,19 +58,20 @@ impl ECDHPrivateKey {
         sender_public_key: &[u8],
         recipient_public_key: &[u8],
         version: EcdhComputeKeyVersion,
+        sha_variant: ShaVariant,
     ) -> Result<ZVec> {
-        let hkdf = hkdf_extract(sender_public_key, salt)
-            .context(ks_err!("hkdf_extract on sender_public_key failed"))?;
-        let hkdf = hkdf_extract(recipient_public_key, &hkdf)
-            .context(ks_err!("hkdf_extract on recipient_public_key failed"))?;
+        let hkdf = hkdf_extract(sender_public_key, salt, sha_variant)
+            .context(ks_err!("hkdf_extract on sender_public_key failed ({sha_variant})"))?;
+        let hkdf = hkdf_extract(recipient_public_key, &hkdf, sha_variant)
+            .context(ks_err!("hkdf_extract on recipient_public_key failed ({sha_variant})"))?;
         let other_public_key = ec_point_oct_to_point(other_public_key)
             .context(ks_err!("ec_point_oct_to_point failed"))?;
         let secret = ecdh_compute_key(other_public_key.get_point(), &self.0, version)
             .context(ks_err!("ecdh_compute_key failed"))?;
-        let prk = hkdf_extract(&secret, &hkdf).context(ks_err!("hkdf_extract on secret failed"))?;
-
-        let aes_key = hkdf_expand(AES_256_KEY_LENGTH, &prk, b"AES-256-GCM key")
-            .context(ks_err!("hkdf_expand failed"))?;
+        let prk = hkdf_extract(&secret, &hkdf, sha_variant)
+            .context(ks_err!("hkdf_extract on secret failed ({sha_variant})"))?;
+        let aes_key = hkdf_expand(AES_256_KEY_LENGTH, &prk, b"AES-256-GCM key", sha_variant)
+            .context(ks_err!("hkdf_expand failed ({sha_variant})"))?;
         Ok(aes_key)
     }
 
@@ -79,6 +80,7 @@ impl ECDHPrivateKey {
         recipient_public_key: &[u8],
         message: &[u8],
     ) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)> {
+        let sha_variant = ShaVariant::Sha256;
         let sender_key = Self::generate().context(ks_err!("generate failed"))?;
         let sender_public_key = sender_key.public_key().context(ks_err!("public_key failed"))?;
         let salt = generate_salt().context(ks_err!("generate_salt failed"))?;
@@ -89,8 +91,9 @@ impl ECDHPrivateKey {
                 &sender_public_key,
                 recipient_public_key,
                 EcdhComputeKeyVersion::Current,
+                sha_variant,
             )
-            .context(ks_err!("agree_key failed"))?;
+            .context(ks_err!("agree_key failed ({sha_variant})"))?;
         let (ciphertext, iv, tag) =
             aes_gcm_encrypt(message, &aes_key).context(ks_err!("aes_gcm_encrypt failed"))?;
         Ok((sender_public_key, salt, iv, ciphertext, tag))
@@ -105,6 +108,7 @@ impl ECDHPrivateKey {
         ciphertext: &[u8],
         tag: &[u8],
     ) -> Result<ZVec> {
+        let sha_variant = ShaVariant::Sha256;
         let recipient_public_key = self.public_key()?;
         let aes_key = self
             .agree_key(
@@ -113,8 +117,9 @@ impl ECDHPrivateKey {
                 sender_public_key,
                 &recipient_public_key,
                 EcdhComputeKeyVersion::Current,
+                sha_variant,
             )
-            .context(ks_err!("agree_key failed"))?;
+            .context(ks_err!("agree_key failed ({sha_variant})"))?;
         aes_gcm_decrypt(ciphertext, iv, tag, &aes_key).or_else(|_e| {
             // Decryption failed.  It could be an old message that was encrypted before the ECDH
             // P-521 output truncation fix, so before failing also try the old derived key.
@@ -125,8 +130,9 @@ impl ECDHPrivateKey {
                     sender_public_key,
                     &recipient_public_key,
                     EcdhComputeKeyVersion::LegacyTruncated,
+                    sha_variant,
                 )
-                .context(ks_err!("agree_key failed"))?;
+                .context(ks_err!("agree_key failed ({sha_variant})"))?;
             aes_gcm_decrypt(ciphertext, iv, tag, &aes_key)
                 .context(ks_err!("aes_gcm_decrypt failed"))
         })

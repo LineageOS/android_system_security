@@ -19,6 +19,7 @@
 #include <fstream>
 
 #include "statslog_odsign.h"
+#include "verified_dex2oat/key_cache.h"
 
 // Class to store CompOsArtifactsCheck related metrics.
 // These are flushed to a file kOdsignMetricsFile and consumed by
@@ -33,6 +34,15 @@ class StatsReporter {
         bool use_comp_os_generated_artifacts = false;
     };
 
+    struct CompOsKeyCacheRecord {
+        int64_t hashing_duration_ms = -1;
+        int64_t validation_duration_ms = -1;
+        int64_t retrieval_duration_ms = -1;
+        int64_t regeneration_duration_ms = -1;
+        ACompOs_KeyCache_Status validation_status = ACOMPOS_KEY_CACHE_STATUS_UNSET;
+        ACompOs_KeyCache_Status regeneration_status = ACOMPOS_KEY_CACHE_STATUS_UNSET;
+    };
+
     // Keep in sync with the OdsignReported definition in proto_logging/stats/atoms.proto.
     struct OdsignRecord {
         int32_t status = art::metrics::statsd::ODSIGN_REPORTED__STATUS__STATUS_UNSPECIFIED;
@@ -44,6 +54,7 @@ class StatsReporter {
     // Returns a mutable CompOS record. The pointer remains valid for the lifetime of this
     // StatsReporter. If this function is not called, no CompOS record will be logged.
     CompOsArtifactsCheckRecord* GetOrCreateComposArtifactsCheckRecord();
+    CompOsKeyCacheRecord* GetOrCreateCompOsKeyCacheRecord();
 
     // Returns a mutable odsign record. The pointer remains valid for the lifetime of this
     // StatsReporter.
@@ -55,6 +66,7 @@ class StatsReporter {
   private:
     // Temporary buffer which stores the metrics.
     std::unique_ptr<CompOsArtifactsCheckRecord> comp_os_artifacts_check_record_;
+    std::unique_ptr<CompOsKeyCacheRecord> comp_os_key_cache_record_;
 
     OdsignRecord odsign_record_;
     bool odsign_record_enabled_ = true;

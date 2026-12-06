@@ -1,0 +1,40 @@
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package {
+    default_applicable_licenses: ["system_security_license"],
+}
+
+java_genrule {
+    name: "security_telemetry_flatbuffer_java_srcs",
+    tools: [
+        "flatc",
+        "soong_zip",
+    ],
+    host_supported: true,
+    srcs: ["security_telemetry.fbs"],
+    out: ["security_telemetry_flatbuffer_java_srcs.srcjar"],
+    cmd: "$(location flatc) -o $(genDir) --java $(in) " +
+        "&& $(location soong_zip) -o $(out) -C $(genDir) -D $(genDir)",
+}
+
+genrule {
+    name: "security_telemetry_flatbuffer_rust_srcs",
+    tools: [
+        "flatc",
+    ],
+    srcs: ["security_telemetry.fbs"],
+    out: ["security_telemetry_generated.rs"],
+    cmd: "$(location flatc) --rust -o $(genDir) $(in)",
+}

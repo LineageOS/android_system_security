@@ -125,12 +125,12 @@ Result<std::vector<uint8_t>> KeystoreKey::createKey() {
         return Error() << "Key did not have a certificate.";
     }
     auto publicKey = extractPublicKeyFromX509(cert.value());
-    if (!publicKey.ok()) {
+    if (!publicKey.has_value()) {
         return publicKey.error();
     }
     std::string publicKeyString = {publicKey->begin(), publicKey->end()};
     auto signature = mHmacKey.sign(publicKeyString);
-    if (!signature.ok()) {
+    if (!signature.has_value()) {
         return Error() << "Failed to sign public key.";
     }
 
@@ -162,13 +162,13 @@ bool KeystoreKey::initialize() {
 
     // Initialize the HMAC key we use to sign/verify information about this key
     auto hmacStatus = mHmacKey.initialize(mService, mSecurityLevel);
-    if (!hmacStatus.ok()) {
+    if (!hmacStatus.has_value()) {
         LOG(ERROR) << hmacStatus.error().message();
         return false;
     }
 
     auto key = getOrCreateKey();
-    if (!key.ok()) {
+    if (!key.has_value()) {
         // Delete the HMAC, just in case signing failed, and we could recover by recreating it.
         mHmacKey.deleteKey();
         LOG(ERROR) << key.error().message();
@@ -223,7 +223,7 @@ Result<std::vector<uint8_t>> KeystoreKey::verifyExistingKey() {
         return Error() << "Key did not have a certificate.";
     }
     auto publicKey = extractPublicKeyFromX509(cert.value());
-    if (!publicKey.ok()) {
+    if (!publicKey.has_value()) {
         return publicKey.error();
     }
     std::string publicKeyString = {publicKey->begin(), publicKey->end()};
@@ -234,7 +234,7 @@ Result<std::vector<uint8_t>> KeystoreKey::verifyExistingKey() {
     }
 
     auto signatureValid = mHmacKey.verify(publicKeyString, signature);
-    if (!signatureValid.ok()) {
+    if (!signatureValid.has_value()) {
         return Error() << "Signature of public key did not match.";
     }
     LOG(INFO) << "Verified public key signature.";
@@ -244,7 +244,7 @@ Result<std::vector<uint8_t>> KeystoreKey::verifyExistingKey() {
 
 Result<std::vector<uint8_t>> KeystoreKey::getOrCreateKey() {
     auto existingKey = verifyExistingKey();
-    if (!existingKey.ok()) {
+    if (!existingKey.has_value()) {
         LOG(INFO) << existingKey.error().message();
         LOG(INFO) << "Existing keystore key not found or invalid, creating new key";
         return createKey();

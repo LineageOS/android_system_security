@@ -15,27 +15,31 @@
  */
 
 #include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <iterator>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <unistd.h>
 
 #include <android-base/file.h>
 #include <android-base/logging.h>
 #include <android-base/properties.h>
 #include <android-base/scopeguard.h>
+#include <android_content_pm.h>
 #include <logwrap/logwrap.h>
 #include <odrefresh/odrefresh.h>
 
 #include "CertUtils.h"
+#include "CompOsAppPublicKeyManager.h"
 #include "KeystoreKey.h"
 #include "StatsReporter.h"
 #include "VerityUtils.h"
 #include "statslog_odsign.h"
+#include "verified_dex2oat/key_cache.h"
 
 #include "odsign_info.pb.h"
 
@@ -148,12 +152,12 @@ Result<void> verifyExistingRootCert(const SigningKey& key) {
         return ErrnoError() << "Key certificate not found: " << kSigningKeyCert;
     }
     auto trustedPublicKey = key.getPublicKey();
-    if (!trustedPublicKey.ok()) {
+    if (!trustedPublicKey.has_value()) {
         return Error() << "Failed to retrieve signing public key: " << trustedPublicKey.error();
     }
 
     auto publicKeyFromExistingCert = extractPublicKeyFromX509(kSigningKeyCert);
-    if (!publicKeyFromExistingCert.ok()) {
+    if (!publicKeyFromExistingCert.has_value()) {
         return publicKeyFromExistingCert.error();
     }
     if (publicKeyFromExistingCert.value() != trustedPublicKey.value()) {
@@ -169,7 +173,7 @@ Result<void> verifyExistingRootCert(const SigningKey& key) {
 Result<void> createX509RootCert(const SigningKey& key, const std::string& outPath) {
     auto publicKey = key.getPublicKey();
 
-    if (!publicKey.ok()) {
+    if (!publicKey.has_value()) {
         return publicKey.error();
     }
 
@@ -187,7 +191,7 @@ Result<std::map<std::string, std::string>> computeDigests(const std::string& pat
     while (!ec && it != end) {
         if (it->is_regular_file()) {
             auto digest = createDigest(it->path());
-            if (!digest.ok()) {
+            if (!digest.has_value()) {
                 return Error() << "Failed to compute digest for " << it->path() << ": "
                                << digest.error();
             }
@@ -225,7 +229,7 @@ Result<void> verifyDigests(const std::map<std::string, std::string>& digests,
 Result<void> verifyIntegrityFsVerity(const std::map<std::string, std::string>& trusted_digests) {
     // Just verify that the files are in verity, and get their digests
     auto result = verifyAllFilesInVerity(kArtArtifactsDir);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         return result.error();
     }
 
@@ -235,7 +239,7 @@ Result<void> verifyIntegrityFsVerity(const std::map<std::string, std::string>& t
 Result<void> verifyIntegrityNoFsVerity(const std::map<std::string, std::string>& trusted_digests) {
     // On these devices, just compute the digests, and verify they match the ones we trust
     auto result = computeDigests(kArtArtifactsDir);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         return result.error();
     }
 
@@ -261,7 +265,7 @@ Result<OdsignInfo> getAndVerifyOdsignInfo(const SigningKey& key) {
 
     auto publicKey = key.getPublicKey();
     auto signResult = verifySignature(odsign_info_str, persistedSignature, *publicKey);
-    if (!signResult.ok()) {
+    if (!signResult.has_value()) {
         return Error() << kOdsignInfoSignature << " does not match.";
     } else {
         LOG(INFO) << kOdsignInfoSignature << " matches.";
@@ -287,7 +291,7 @@ std::map<std::string, std::string> getTrustedDigests(const SigningKey& key) {
     }
     auto signInfo = getAndVerifyOdsignInfo(key);
 
-    if (signInfo.ok()) {
+    if (signInfo.has_value()) {
         trusted_digests.insert(signInfo->file_hashes().begin(), signInfo->file_hashes().end());
     } else {
         // This is not expected, since the file did exist. Log an error and
@@ -316,7 +320,7 @@ Result<void> persistDigests(const std::map<std::string, std::string>& digests,
     std::string odsign_info_str((std::istreambuf_iterator<char>(odsign_info)),
                                 std::istreambuf_iterator<char>());
     auto signResult = key.sign(odsign_info_str);
-    if (!signResult.ok()) {
+    if (!signResult.has_value()) {
         return Error() << "Failed to sign " << kOdsignInfo;
     }
     android::base::WriteStringToFile(*signResult, kOdsignInfoSignature);
@@ -332,7 +336,7 @@ Result<void> verifyArtifactsIntegrity(const std::map<std::string, std::string>& 
     } else {
         integrityStatus = verifyIntegrityNoFsVerity(trusted_digests);
     }
-    if (!integrityStatus.ok()) {
+    if (!integrityStatus.has_value()) {
         return integrityStatus.error();
     }
 
@@ -415,14 +419,14 @@ art::odrefresh::ExitCode CheckCompOsPendingArtifacts(const SigningKey& signing_k
     // Make sure the artifacts we have are genuinely produced by the current
     // instance of CompOS.
     auto compos_info = getComposInfo();
-    if (!compos_info.ok()) {
+    if (!compos_info.has_value()) {
         LOG(WARNING) << compos_info.error();
     } else {
         std::map<std::string, std::string> compos_digests(compos_info->file_hashes().begin(),
                                                           compos_info->file_hashes().end());
 
         auto status = verifyAllFilesUsingCompOs(kArtArtifactsDir, compos_digests);
-        if (!status.ok()) {
+        if (!status.has_value()) {
             LOG(WARNING) << "Faild to verify CompOS artifacts: " << status.error();
         } else {
             LOG(INFO) << "CompOS artifacts successfully verified.";
@@ -439,7 +443,7 @@ art::odrefresh::ExitCode CheckCompOsPendingArtifacts(const SigningKey& signing_k
                 // We need to make sure we don't check them against odsign.info which will
                 // be out of date.
                 auto persisted = persistDigests(compos_digests, signing_key);
-                if (!persisted.ok()) {
+                if (!persisted.has_value()) {
                     LOG(ERROR) << persisted.error();
                     // Don't try to compile again - if we can't write the digests, things
                     // are pretty bad.
@@ -497,7 +501,7 @@ int main(int /* argc */, char** argv) {
     }
     auto keystoreResult =
         KeystoreKey::getInstance(kPublicKeySignature, kKeyAlias, kKeyNspace, kKeyBootLevel);
-    if (!keystoreResult.ok()) {
+    if (!keystoreResult.has_value()) {
         LOG(ERROR) << "Could not create keystore key: " << keystoreResult.error();
         odsign_record->status =
             art::metrics::statsd::ODSIGN_REPORTED__STATUS__STATUS_KEYSTORE_FAILED;
@@ -514,12 +518,12 @@ int main(int /* argc */, char** argv) {
 
     if (supportsFsVerity) {
         auto existing_cert = verifyExistingRootCert(*key);
-        if (!existing_cert.ok()) {
+        if (!existing_cert.has_value()) {
             LOG(WARNING) << existing_cert.error();
 
             // Try to create a new cert
             auto new_cert = createX509RootCert(*key, kSigningKeyCert);
-            if (!new_cert.ok()) {
+            if (!new_cert.has_value()) {
                 LOG(ERROR) << "Failed to create X509 certificate: " << new_cert.error();
                 // TODO apparently the key become invalid - delete the blob / cert
                 odsign_record->status =
@@ -529,6 +533,31 @@ int main(int /* argc */, char** argv) {
         } else {
             LOG(INFO) << "Found and verified existing public key certificate: " << kSigningKeyCert;
         }
+    }
+
+    // Verify/Sign the cached CompOS App public key.
+    // Do not block if this fails.
+    if (useCompOs && android::content::pm::verified_dexopt()) {
+        ACompOs_KeyCache_OdsignMetrics metrics = {};
+        auto result = validateCompOsAppPublicKey(*key, &metrics);
+        if (!result.ok()) {
+            LOG(INFO) << "CompOS key cache needs regeneration: " << result.error();
+            result = regenerateCompOsAppPublicKey(*key, &metrics);
+            if (!result.ok()) {
+                LOG(ERROR) << "Failed to regenerate CompOS public key: " << result.error();
+            }
+        } else {
+            LOG(INFO) << "CompOS key cache validated successfully.";
+        }
+
+        auto* key_cache_record = stats_reporter->GetOrCreateCompOsKeyCacheRecord();
+        key_cache_record->hashing_duration_ms = metrics.hashing_time_ms;
+        key_cache_record->validation_duration_ms = metrics.key_validation_time_ms;
+        key_cache_record->retrieval_duration_ms = metrics.key_retrieval_time_ms;
+        key_cache_record->regeneration_duration_ms = metrics.key_regeneration_time_ms;
+
+        key_cache_record->validation_status = metrics.key_validation_status;
+        key_cache_record->regeneration_status = metrics.key_regeneration_status;
     }
 
     bool digests_verified = false;
@@ -566,7 +595,7 @@ int main(int /* argc */, char** argv) {
         }
 
         auto verificationResult = verifyArtifactsIntegrity(trusted_digests, supportsFsVerity);
-        if (!verificationResult.ok()) {
+        if (!verificationResult.has_value()) {
             int num_removed = removeDirectory(kArtArtifactsDir);
             if (num_removed == 0) {
                 // If we can't remove the bad artifacts, we shouldn't continue, and
@@ -606,14 +635,14 @@ int main(int /* argc */, char** argv) {
             // those, so we can reverify them at the next boot.
             digests = computeDigests(kArtArtifactsDir);
         }
-        if (!digests.ok()) {
+        if (!digests.has_value()) {
             LOG(ERROR) << digests.error();
             odsign_record->status =
                 art::metrics::statsd::ODSIGN_REPORTED__STATUS__STATUS_SIGNING_FAILED;
             return -1;
         }
         auto persistStatus = persistDigests(*digests, *key);
-        if (!persistStatus.ok()) {
+        if (!persistStatus.has_value()) {
             LOG(ERROR) << persistStatus.error();
             odsign_record->status =
                 art::metrics::statsd::ODSIGN_REPORTED__STATUS__STATUS_SIGNING_FAILED;

@@ -122,7 +122,7 @@ fn to_val_struct(data: &Data) -> TokenStream {
 /// type.
 fn from_val_struct(data: &Data) -> TokenStream {
     match data {
-        Data::Struct(ref data) => {
+        Data::Struct(data) => {
             match data.fields {
                 Fields::Named(ref fields) => {
                     // Expands to an expression like

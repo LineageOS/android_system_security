@@ -238,7 +238,7 @@ impl KeystoreService {
             // So we know that we have a certificate chain and no public cert.
             // Now check that we have everything we need to make a new certificate entry.
             let key = match (key.domain, &key.alias) {
-                (Domain::APP, Some(ref alias)) => KeyDescriptor {
+                (Domain::APP, Some(alias)) => KeyDescriptor {
                     domain: Domain::APP,
                     nspace: ThreadState::get_calling_uid() as i64,
                     alias: Some(alias.clone()),

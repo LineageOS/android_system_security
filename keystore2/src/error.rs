@@ -77,10 +77,10 @@ pub fn log_client_error(level: Option<Level>, e: &anyhow::Error) {
 /// Use `log_client_err!(e, level)` to override the default error log level.
 #[macro_export]
 macro_rules! log_client_err {
-    ($e:expr) => {
+    ($e:expr_2021) => {
         $crate::error::log_client_error($crate::error::get_log_level(&$e), &$e)
     };
-    ($e:expr, $level:expr) => {
+    ($e:expr_2021, $level:expr_2021) => {
         $crate::error::log_client_error(Some($level), &$e)
     };
 }

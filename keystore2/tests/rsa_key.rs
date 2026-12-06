@@ -28,14 +28,14 @@ use keystore2_test_utils::{
 /// This macro is used for creating signing key operation tests using digests and paddings
 /// for various key sizes.
 macro_rules! test_rsa_sign_key_op {
-    ( $test_name:ident, $digest:expr, $key_size:expr, $padding:expr ) => {
+    ( $test_name:ident, $digest:expr_2021, $key_size:expr_2021, $padding:expr_2021 ) => {
         #[test]
         fn $test_name() {
             perform_rsa_sign_key_op_success($digest, $key_size, stringify!($test_name), $padding);
         }
     };
 
-    ( $test_name:ident, $digest:expr, $padding:expr ) => {
+    ( $test_name:ident, $digest:expr_2021, $padding:expr_2021 ) => {
         #[test]
         fn $test_name() {
             perform_rsa_sign_key_op_failure($digest, stringify!($test_name), $padding);
@@ -46,7 +46,7 @@ macro_rules! test_rsa_sign_key_op {
 /// This macro is used for creating encrypt/decrypt key operation tests using digests, mgf-digests
 /// and paddings for various key sizes.
 macro_rules! test_rsa_encrypt_key_op {
-    ( $test_name:ident, $digest:expr, $key_size:expr, $padding:expr ) => {
+    ( $test_name:ident, $digest:expr_2021, $key_size:expr_2021, $padding:expr_2021 ) => {
         #[test]
         fn $test_name() {
             create_rsa_encrypt_decrypt_key_op_success(
@@ -59,7 +59,7 @@ macro_rules! test_rsa_encrypt_key_op {
         }
     };
 
-    ( $test_name:ident, $digest:expr, $key_size:expr, $padding:expr, $mgf_digest:expr ) => {
+    ( $test_name:ident, $digest:expr_2021, $key_size:expr_2021, $padding:expr_2021, $mgf_digest:expr_2021 ) => {
         #[test]
         fn $test_name() {
             create_rsa_encrypt_decrypt_key_op_success(

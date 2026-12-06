@@ -41,7 +41,7 @@ pub trait SerializedChannel: Send {
 /// communicate with an associated TA.
 pub trait ChannelHalService<T: SerializedChannel> {
     /// Return the underlying channel.
-    fn channel(&self) -> MutexGuard<T>;
+    fn channel(&self) -> MutexGuard<'_, T>;
 
     /// Execute the given request, by serializing it and sending it down the channel.  Then
     /// read and deserialize the response.

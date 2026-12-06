@@ -72,12 +72,15 @@ fn configure_logging() -> Result<()> {
 }
 
 fn get_socket(path: &Path) -> Result<UnixListener> {
-    if let Err(e) = remove_file(path) {
-        if e.kind() != ErrorKind::NotFound {
-            return Err(e).context(format!("Removing old socket: {}", path.display()));
+    match remove_file(path) {
+        Err(e) => {
+            if e.kind() != ErrorKind::NotFound {
+                return Err(e).context(format!("Removing old socket: {}", path.display()));
+            }
         }
-    } else {
-        info!("Deleted old {}", path.display());
+        _ => {
+            info!("Deleted old {}", path.display());
+        }
     }
     UnixListener::bind(path)
         .with_context(|| format!("In get_socket: binding socket to {}", path.display()))
@@ -100,17 +103,22 @@ fn wait_for_hwrng(
                     Ok(cb) => return Ok(cb),
                     Err(e) => {
                         if start_time.elapsed() > timeout {
-                            return Err(e).context("Timed out initializing conditioner");
+                            return Err(e).context(
+                                "Timed out waiting for HWRNG to be ready for conditioner init",
+                            );
                         }
-                        info!("Conditioner init failed: {e}. Retrying...");
+                        info!("HWRNG not yet ready for conditioner init: {e}. Retrying...");
                     }
                 }
             }
             Err(e) => {
                 if start_time.elapsed() > timeout {
-                    return Err(e).context(format!("Timed out opening hwrng {}", source.display()));
+                    return Err(e).context(format!(
+                        "Timed out waiting to open HWRNG at {}",
+                        source.display()
+                    ));
                 }
-                info!("Unable to open hwrng {}: {e}. Retrying...", source.display());
+                info!("HWRNG at {} not yet openable: {e}. Retrying...", source.display());
             }
         }
         std::thread::sleep(retry_interval);
@@ -131,7 +139,7 @@ fn setup() -> Result<(ConditionerBuilder, UnixListener)> {
         cli.retry_interval_ms
     };
     // SAFETY: nobody has taken ownership of the inherited FDs yet.
-    unsafe { rustutils::inherited_fd::init_once() }
+    unsafe { command_fds::inherited::init_inherited_fds() }
         .context("In setup, failed to own inherited FDs")?;
     // SAFETY: Nothing else sets the signal handler, so either it was set here or it is the default.
     unsafe { signal::signal(signal::Signal::SIGPIPE, signal::SigHandler::SigIgn) }
@@ -176,10 +184,16 @@ fn run() -> Result<Infallible> {
     let (cb, listener) = match setup() {
         Ok(t) => t,
         Err(e) => {
-            // If setup fails, just hang forever. That way init doesn't respawn us.
-            error!("Hanging forever because setup failed: {e:?}");
+            // If setup doesn't complete within the timeout, it means the HWRNG is not yet available.
+            // We park the thread indefinitely, as init will not respawn us.
+            // We log this as info, as it's an expected state on some devices during early boot.
+            info!(
+                "HWRNG not available within timeout, parking thread. This is expected if the
+                 HWRNG takes longer to initialize. Cause: {e}"
+            );
+            // TODO(b/505286178) - Remove logging duplicates from prng_seeder.
             // Logs are sometimes mysteriously not being logged, so print too
-            println!("prng_seeder: Hanging forever because setup failed: {e:?}");
+            println!("prng_seeder: HWRNG not available within timeout, parking thread. Cause: {e}");
             loop {
                 std::thread::park();
                 error!("std::thread::park() finished unexpectedly, re-parking thread");

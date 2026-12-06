@@ -149,10 +149,6 @@ public class Util {
         }
 
         switch (dataItem.getMajorType()) {
-            case INVALID:
-                // TODO: throw
-                sb.append("<invalid>");
-                break;
             case UNSIGNED_INTEGER: {
                 // Major type 0: an unsigned integer.
                 BigInteger value = ((UnsignedInteger) dataItem).getValue();

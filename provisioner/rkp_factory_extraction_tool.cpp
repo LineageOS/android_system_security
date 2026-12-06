@@ -18,6 +18,8 @@
 #include <aidl/android/hardware/security/keymint/IRemotelyProvisionedComponent.h>
 #include <android/binder_manager.h>
 #include <cppbor.h>
+#include <filesystem>
+#include <fstream>
 #include <gflags/gflags.h>
 #include <keymaster/cppcose/cppcose.h>
 #include <openssl/base64.h>
@@ -63,6 +65,10 @@ DEFINE_string(hal_instances, "",
               "CSRs for (if the instance(s) are present). If not specified, CSRs will be outputted "
               "for all present (system-declared) instances. "
               "Example: avf,default,strongbox. Defaults to the empty string.");
+DEFINE_string(uds_intermediate_path, "",
+              "Path to the DER/PEM-encoded UDS intermediate certificate file or directory "
+              "containing such files. If provided, these certificates will be used to "
+              "verify the UDS certificate chain.");
 
 namespace {
 
@@ -86,10 +92,14 @@ struct CsrValidationConfig {
     std::unordered_set<std::string> hal_instances_irpc_names;
 
     // Present/Include all names of IRemotelyProvisionedComponent instances in the CSR
+    // (if present)
     bool require_all_hal_instances_irpc_names;
 
     // Whether to run strict validation (all tests) or only factory-appropriate tests.
     bool strict;
+
+    // Custom UDS trust anchor bytes (read from file or directory)
+    std::vector<std::vector<uint8_t>> uds_trust_anchors;
 };
 
 std::string getFullServiceName(const char* descriptor, const char* name) {
@@ -117,7 +127,8 @@ void writeOutput(const std::string instance_name, const cppbor::Array& csr) {
 }
 
 void getCsrForIRpc(const char* descriptor, const char* name, IRemotelyProvisionedComponent* irpc,
-                   bool strict, bool allowDegenerate, bool requireUdsCerts) {
+                   bool strict, bool allowDegenerate, bool requireUdsCerts,
+                   const std::vector<std::vector<uint8_t>>& udsTrustAnchors) {
     auto fullName = getFullServiceName(descriptor, name);
     // AVF RKP HAL is not always supported, so we need to check if it is supported before
     // generating the CSR.
@@ -129,8 +140,8 @@ void getCsrForIRpc(const char* descriptor, const char* name, IRemotelyProvisione
         }
     }
 
-    auto [request, errMsg] =
-        getCsr(name, irpc, FLAGS_self_test, strict, allowDegenerate, requireUdsCerts);
+    auto [request, errMsg] = getCsr(name, irpc, FLAGS_self_test, strict, allowDegenerate,
+                                    requireUdsCerts, udsTrustAnchors);
     if (!request) {
         std::cerr << "Unable to build CSR for '" << fullName << "': " << errMsg << ", exiting."
                   << std::endl;
@@ -188,7 +199,8 @@ void getCsrForInstance(const char* name, void* context) {
     csrValidationConfig->require_uds_certs_irpc_names.erase(name);
 
     getCsrForIRpc(IRemotelyProvisionedComponent::descriptor, name, rkpService.get(),
-                  csrValidationConfig->strict, allowDegenerate, requireUdsCerts);
+                  csrValidationConfig->strict, allowDegenerate, requireUdsCerts,
+                  csrValidationConfig->uds_trust_anchors);
 }
 
 }  // namespace
@@ -203,11 +215,22 @@ int main(int argc, char** argv) {
         exit(-1);
     }
 
+    std::vector<std::vector<uint8_t>> udsTrustAnchors;
+    if (!FLAGS_uds_intermediate_path.empty()) {
+        auto result = ReadUdsCertificates(FLAGS_uds_intermediate_path);
+        if (!result.ok()) {
+            std::cerr << result.error().message() << std::endl;
+            exit(-1);
+        }
+        udsTrustAnchors = std::move(*result);
+    }
+
     CsrValidationConfig csrValidationConfig = {
         .allow_degenerate_irpc_names = parseCommaDelimited(FLAGS_allow_degenerate),
         .require_uds_certs_irpc_names = parseCommaDelimited(FLAGS_require_uds_certs),
         .hal_instances_irpc_names = parseCommaDelimited(FLAGS_hal_instances),
         .strict = FLAGS_self_test_mode == "strict",
+        .uds_trust_anchors = std::move(udsTrustAnchors),
     };
     csrValidationConfig.require_all_hal_instances_irpc_names =
         csrValidationConfig.hal_instances_irpc_names.empty();
@@ -226,7 +249,7 @@ int main(int argc, char** argv) {
         auto requireUdsCerts = csrValidationConfig.require_uds_certs_irpc_names.count(name) != 0;
         csrValidationConfig.require_uds_certs_irpc_names.erase(name);
         getCsrForIRpc(IDrmFactory::descriptor, name.c_str(), irpc.get(), csrValidationConfig.strict,
-                      allowDegenerate, requireUdsCerts);
+                      allowDegenerate, requireUdsCerts, csrValidationConfig.uds_trust_anchors);
     }
 
     // Print a warning for IRemotelyProvisionedComponent instance names that were passed

@@ -1,0 +1,179 @@
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+namespace android.app.admin.advanced_security_telemetry;
+
+enum SecurityChipKind : byte {
+  NONE = 0,
+  STRONGBOX = 1,
+  TRUSTED_EXECUTION_ENVIRONMENT = 2
+}
+
+enum NetworkProtocol : byte {
+  NETWORK_PROTOCOL_UNKNOWN = 0,
+  TCP = 1,
+  UDP = 2,
+  ICMP = 3,
+  RAW = 4,
+}
+
+enum SocketType : byte {
+  SOCK_TYPE_UNKNOWN = 0,
+  SOCK_STREAM = 1,
+  SOCK_DGRAM = 2,
+  SOCK_SEQPACKET = 3,
+  SOCK_RAW = 4,
+  SOCK_RDM = 5,
+  SOCK_PACKET = 6
+}
+
+enum NetworkFlowDirection : byte {
+  DIRECTION_UNKNOWN = 0,
+  INCOMING = 1,
+  OUTGOING = 2
+}
+
+
+table CommonEventDataFields {
+  local_timezone:string;
+  device_boot_time:int64;
+}
+
+table SecurityChip {
+  kind:SecurityChipKind = NONE;
+}
+
+table TcbAttributes {
+  security_chip:SecurityChip;
+  linux_kernel_version:string;
+}
+
+table FileImage {
+  pathname:string;
+  mnt_ns:uint64;
+  inode_device_id:uint64;
+  inode:uint64;
+  sha256:string;
+  canonical_uid:uint64;
+  canonical_gid:uint64;
+  mode:uint32;
+  partial_sha256:bool;
+}
+
+table ProcessCommon {
+  process_uuid:string;
+  canonical_pid:uint64;
+  canonical_uid:uint64;
+  image:FileImage;
+  rel_start_time_s:int64;
+  meta_first_appearance:bool;
+}
+
+// A process is a native process that has called the exec syscall
+// that does not result in a Zygote process. All of the descendents
+// are considered native processes.
+// A Zygote process is still a native process, its forked children
+// are considered app processes.
+table NativeProcess {
+  common:ProcessCommon;
+  commandline: string;
+}
+
+// A process is a process that forks from a native process that execed
+// the Zygote command line.
+// All of its descendents remain as app processes until an exec syscall is made.
+table AppProcess {
+  common:ProcessCommon;
+  package_name:[string];
+}
+
+union Process {
+  AppProcess,
+  NativeProcess
+}
+
+table CommonEventVariantDataFields {
+  create_timestamp_us:int64;
+}
+
+table AgentStartEvent {
+  tcb:TcbAttributes;
+}
+
+table AgentHeartbeatEvent {
+  tcb:TcbAttributes;
+}
+
+table ProcessExecEvent {
+  parent_process:Process;
+  process:Process;
+  spawn_process:Process;
+  terminate_timestamp_us:int64;
+}
+
+table ProcessTerminateEvent {
+  parent_process:Process;
+  process:Process;
+}
+
+table NetworkFlow {
+  community_id_v1:string;
+  local_ip:string;
+  local_port:uint64;
+  remote_ip:string;
+  remote_port:uint64;
+  protocol:NetworkProtocol = NETWORK_PROTOCOL_UNKNOWN;
+  direction:NetworkFlowDirection = DIRECTION_UNKNOWN;
+  rx_bytes:uint64;
+  tx_bytes:uint64;
+}
+
+table NetworkFlowEvent {
+  parent_process:Process;
+  process:Process;
+  network_flow:[NetworkFlow];
+}
+
+table Socket {
+  protocol:NetworkProtocol = NETWORK_PROTOCOL_UNKNOWN;
+  bind_addr:string;
+  bind_port:uint64;
+  socket_type:SocketType = SOCK_TYPE_UNKNOWN;
+}
+
+table NetworkSocketListenEvent {
+  parent_process:Process;
+  process:Process;
+  socket:Socket;
+}
+
+union SecurityTelemetryEventVariant {
+  ProcessExecEvent,
+  ProcessTerminateEvent,
+  NetworkFlowEvent,
+  NetworkSocketListenEvent,
+  AgentStartEvent,
+  AgentHeartbeatEvent
+}
+
+table SecurityTelemetryEvent {
+  common:CommonEventVariantDataFields;
+  variant:SecurityTelemetryEventVariant;
+}
+
+table SecurityTelemetryBatch {
+  batched_events:[SecurityTelemetryEvent];
+}
+
+root_type SecurityTelemetryBatch;

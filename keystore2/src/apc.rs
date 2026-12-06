@@ -230,12 +230,15 @@ impl ApcManager {
         }
         drop(state);
 
-        if let Ok(listener) = callback.into_interface::<dyn IConfirmationCallback>() {
-            if let Err(e) = listener.onCompleted(rc, data_confirmed) {
-                error!("Reporting completion to client failed {e:?}")
+        match callback.into_interface::<dyn IConfirmationCallback>() {
+            Ok(listener) => {
+                if let Err(e) = listener.onCompleted(rc, data_confirmed) {
+                    error!("Reporting completion to client failed {e:?}")
+                }
             }
-        } else {
-            error!("SpIBinder is not a IConfirmationCallback.");
+            _ => {
+                error!("SpIBinder is not a IConfirmationCallback.");
+            }
         }
     }
 

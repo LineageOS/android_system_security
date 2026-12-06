@@ -25,6 +25,7 @@
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
 
+#include <span>
 #include <vector>
 
 #include "KeyConstants.h"
@@ -89,7 +90,7 @@ static Result<bssl::UniquePtr<EVP_PKEY>> modulusToRsaPkey(const std::vector<uint
     // "publicKey" corresponds to the raw public key bytes - need to create
     // a new RSA key with the correct exponent.
     auto rsaPubkey = getRsaFromModulus(publicKey);
-    if (!rsaPubkey.ok()) {
+    if (!rsaPubkey.has_value()) {
         return rsaPubkey.error();
     }
 
@@ -102,16 +103,24 @@ static Result<bssl::UniquePtr<EVP_PKEY>> modulusToRsaPkey(const std::vector<uint
 
 Result<void> verifySignature(const std::string& message, const std::string& signature,
                              const std::vector<uint8_t>& publicKey) {
+    auto message_span =
+        std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(message.data()), message.size());
+    auto signature_span = std::span<const uint8_t>(
+        reinterpret_cast<const uint8_t*>(signature.data()), signature.size());
+    return verifySignature(message_span, signature_span, publicKey);
+}
+
+Result<void> verifySignature(std::span<const uint8_t> message, std::span<const uint8_t> signature,
+                             const std::vector<uint8_t>& publicKey) {
     auto rsaKey = getRsaFromModulus(publicKey);
-    if (!rsaKey.ok()) {
+    if (!rsaKey.has_value()) {
         return rsaKey.error();
     }
     uint8_t hashBuf[SHA256_DIGEST_LENGTH];
-    SHA256(const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(message.c_str())),
-           message.length(), hashBuf);
+    SHA256(message.data(), message.size(), hashBuf);
 
-    bool success = RSA_verify(NID_sha256, hashBuf, sizeof(hashBuf),
-                              (const uint8_t*)signature.c_str(), signature.length(), rsaKey->get());
+    bool success = RSA_verify(NID_sha256, hashBuf, sizeof(hashBuf), signature.data(),
+                              signature.size(), rsaKey->get());
 
     if (!success) {
         return Error() << "Failed to verify signature";
@@ -124,7 +133,7 @@ Result<void> createSelfSignedCertificate(
     const std::function<Result<std::string>(const std::string&)>& signFunction,
     const std::string& path) {
     auto rsa_pkey = modulusToRsaPkey(publicKey);
-    if (!rsa_pkey.ok()) {
+    if (!rsa_pkey.has_value()) {
         return rsa_pkey.error();
     }
     bssl::UniquePtr<X509> x509(X509_new());
@@ -172,7 +181,7 @@ Result<void> createSelfSignedCertificate(
 
     auto signed_data = signFunction(
         std::string(reinterpret_cast<const char*>(to_be_signed_buf), to_be_signed_length));
-    if (!signed_data.ok()) {
+    if (!signed_data.has_value()) {
         return signed_data.error();
     }
 
@@ -228,7 +237,7 @@ Result<std::vector<uint8_t>> extractPublicKeyFromX509(const std::vector<uint8_t>
 
 Result<std::vector<uint8_t>> extractPublicKeyFromX509(const std::string& path) {
     auto cert = loadX509(path);
-    if (!cert.ok()) {
+    if (!cert.has_value()) {
         return cert.error();
     }
     return extractPublicKey(X509_get_pubkey(cert.value().get()));

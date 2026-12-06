@@ -41,8 +41,8 @@ TEST(SigningUtilsTest, CheckVerifySignature) {
 
     std::string testCert = android::base::GetExecutableDirectory() + "/" + kTestCert;
     auto trustedKey = extractPublicKeyFromX509(testCert.c_str());
-    ASSERT_TRUE(trustedKey.ok());
+    ASSERT_TRUE(trustedKey.has_value());
 
     auto result = verifySignature(data, signature, *trustedKey);
-    ASSERT_TRUE(result.ok());
+    ASSERT_TRUE(result.has_value());
 }

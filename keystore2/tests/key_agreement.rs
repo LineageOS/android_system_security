@@ -31,7 +31,7 @@ use openssl::x509::X509;
 
 /// This macro is used to verify that the key agreement works for the given curve.
 macro_rules! test_ec_key_agree {
-    ( $test_name:ident, $ec_curve:expr ) => {
+    ( $test_name:ident, $ec_curve:expr_2021 ) => {
         #[test]
         fn $test_name() {
             perform_ec_key_agreement($ec_curve);

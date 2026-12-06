@@ -61,42 +61,49 @@ flag {
 }
 
 flag {
-  name: "atoms_v2"
+  name: "mldsa44_support"
   namespace: "hardware_backed_security"
-  description: "Emit second generation of Keystore2 atoms"
+  description: "Enable support for ML-DSA-44 in the AndroidKeyStore provider"
+  bug: "479993575"
+  is_fixed_read_only: true
+}
+
+flag {
+  name: "mlkem_support"
+  namespace: "hardware_backed_security"
+  description: "Enable support for ML-KEM-768 and ML-KEM-1024 in the AndroidKeyStore provider"
+  bug: "479993575"
+  is_fixed_read_only: true
+}
+
+flag {
+  name: "atoms_v3"
+  namespace: "hardware_backed_security"
+  description: "Emit third generation of Keystore2 atoms"
   bug: "393058909"
   is_fixed_read_only: true
 }
 
 flag {
-  name: "faster_rebind_cleanup"
+  name: "upgrade_sha"
   namespace: "hardware_backed_security"
-  description: "Perform faster cleanup of orphaned blobs from rebinds"
-  bug: "462372417"
-  metadata {
-    purpose: PURPOSE_BUGFIX
-  }
+  description: "Upgrade digests for NIAP compliance"
+  bug: "520469406"
   is_fixed_read_only: true
 }
 
 flag {
-  name: "async_lock_state"
+  name: "sqlite_query_optimizations"
   namespace: "hardware_backed_security"
-  description: "Handle lock state notifications asynchronously"
-  bug: "421860260"
-  metadata {
-    purpose: PURPOSE_BUGFIX
-  }
+  description: "Enable SQLite query optimizations in Keystore2 (range filters and single JOIN query for SID lookup)"
+  bug: "541978087"
   is_fixed_read_only: true
 }
 
 flag {
-  name: "renice_async_task"
+  name: "x25519_algorithm_name"
   namespace: "hardware_backed_security"
-  description: "Ensure async tasks have niceness 0 or better"
-  bug: "462372417"
-  metadata {
-    purpose: PURPOSE_BUGFIX
-  }
+  description: "Enable support for X25519 algorithm name in AndroidKeyStore provider"
+  bug: "545456194"
   is_fixed_read_only: true
 }

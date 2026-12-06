@@ -133,7 +133,6 @@ cc_fuzz {
         "fuzzers/credstore_service_fuzzer.cpp",
     ],
     fuzz_config: {
-        triage_assignee: "waghpawan@google.com",
         cc: [
             "trong@google.com",
             "zeuthen@google.com",

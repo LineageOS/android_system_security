@@ -21,7 +21,7 @@ use android_hardware_security_keymint::aidl::android::hardware::security::keymin
 };
 
 macro_rules! expect_err {
-    ($result:expr, $err_msg:expr) => {
+    ($result:expr_2021, $err_msg:expr_2021) => {
         assert!(
             $result.is_err(),
             "Expected error containing '{}', got success {:?}",

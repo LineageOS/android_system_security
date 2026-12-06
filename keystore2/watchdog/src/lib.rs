@@ -106,7 +106,7 @@ impl WatchdogState {
         let now = Instant::now();
         let mut next_timeout: Option<Duration> = None;
         let mut has_overdue = false;
-        for (_, r) in self.records.iter() {
+        for r in self.records.values() {
             let timeout = r.deadline.saturating_duration_since(now);
             if timeout == Duration::new(0, 0) {
                 // This timeout has passed.
@@ -158,7 +158,7 @@ impl WatchdogState {
         // thread hangs, the others will soon follow suite. Thus the oldest "thread recent" watch
         // point is most likely pointing toward the culprit.
         // Thus, sort by start time first.
-        overdue_records.sort_unstable_by(|(_, r1), (_, r2)| r1.started.cmp(&r2.started));
+        overdue_records.sort_unstable_by_key(|(_, r1)| r1.started);
         // Then we groups all of the watch points per thread preserving the order within
         // groups.
         let groups = overdue_records.iter().fold(
@@ -173,7 +173,7 @@ impl WatchdogState {
         // Sort the groups by start time of the most recent (.last()) of each group.
         // It is panic safe to use unwrap() here because we never add empty vectors to
         // the map.
-        groups.sort_by(|v1, v2| v1.last().unwrap().1.started.cmp(&v2.last().unwrap().1.started));
+        groups.sort_by_key(|v1| v1.last().unwrap().1.started);
 
         for g in groups.iter() {
             for (i, r) in g.iter() {

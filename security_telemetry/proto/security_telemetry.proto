@@ -1,0 +1,192 @@
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto2";
+
+package android.app.admin.security_telemetry;
+
+option java_multiple_files = true;
+option java_package = "android.app.admin.security_telemetry";
+option java_outer_classname = "SecurityTelemetryProto";
+
+// The building blocks for the event types.
+
+// Attributes that are common to the entire event.
+message CommonEventDataFields {
+  optional string local_timezone = 1;
+  optional int64 device_boot_time = 2;
+}
+
+// Trusted Computing Base attributes.
+message TcbAttributes {
+  // Attributes of the security chip.
+  message SecurityChip {
+    enum Kind {
+      NONE = 0;
+      STRONGBOX = 1;
+      TRUSTED_EXECUTION_ENVIRONMENT = 2;
+    }
+    optional Kind kind = 1;
+  }
+  optional SecurityChip security_chip = 1;
+  optional string linux_kernel_version = 2;
+}
+
+// The attributes of a file image.
+message FileImage {
+  optional string pathname =
+      1;  // The pathname as seen from the context of the mount namespace.
+  optional uint64 mnt_ns = 2;           // The inode of the mount namespace.
+  optional uint64 inode_device_id = 3;  // The device ID both major and minor.
+  optional uint64 inode = 4;            // The inode of the file.
+  optional string sha256 = 5;           // The SHA256 of the file.
+  optional uint64 canonical_uid = 6;    // Owning UID.
+  optional uint64 canonical_gid = 7;    // Owning GID.
+  optional uint32 mode = 8;             // Mode.
+  optional bool partial_sha256 = 9;     // SHA256 computed from sampled data.
+}
+
+// The attributes of a process.
+message Process {
+  optional string process_uuid = 1;
+  optional uint64 canonical_pid = 2;
+  optional uint64 canonical_uid = 3;
+  optional string commandline = 4;
+  optional FileImage image = 5;
+  optional int64 rel_start_time_s = 6;
+  optional bool meta_first_appearance = 7;
+}
+
+// The composed event types.
+
+// Encapsulates fields that are common to each message in a
+// batch.
+message CommonEventVariantDataFields {
+  optional int64 create_timestamp_us = 1;
+}
+
+// Agent Events.
+
+// Event emitted at the start of execution of an agent process.
+message AgentStartEvent {
+  optional TcbAttributes tcb = 1;
+}
+
+// Periodic event to indicate that an agent is running.
+message AgentHeartbeatEvent {
+  optional TcbAttributes tcb = 1;
+}
+
+// Process Events.
+
+// Acting process (forked and) exec'd a new child process.
+message ProcessExecEvent {
+  optional Process parent_process = 1;
+  optional Process process = 2;
+  optional Process spawn_process = 3;
+  optional int64 terminate_timestamp_us = 4;
+}
+
+// Acting process (was) terminated.
+message ProcessTerminateEvent {
+  optional Process parent_process = 1;
+  optional Process process = 2;
+}
+
+// Network Events.
+
+// Used for Network Events.
+enum NetworkProtocol {
+  NETWORK_PROTOCOL_UNKNOWN = 0;
+  TCP = 1;
+  UDP = 2;
+  ICMP = 3;
+  RAW = 4;
+}
+
+enum SocketType {
+  SOCK_STREAM = 1;
+  SOCK_DGRAM = 2;
+  SOCK_SEQPACKET = 3;
+  SOCK_RAW = 4;
+  SOCK_RDM = 5;
+  SOCK_PACKET = 6;  // According to socket(2) is obsolete.
+}
+
+message NetworkFlow {
+  enum Direction { // Only relevant for TCP connections.
+    DIRECTION_UNKNOWN = 0;
+    INCOMING = 1; // Traffic is attributed to a socket from an incoming connection, e.g. listen, accept.
+    OUTGOING = 2; // Traffic is attributed to a socket from an outgoing connection, e.g. connect().
+  }
+  enum ApplicationProtocol {
+    APPLICATION_PROTOCOL_UNKNOWN = 0;
+    HTTP = 1;
+    HTTPS = 2;
+    DNS = 3;
+  }
+  optional string community_id_v1 = 1;
+  optional string local_ip = 2;
+  optional uint64 local_port = 3;
+  optional string remote_ip = 4;
+  optional uint64 remote_port = 5;
+  optional NetworkProtocol protocol = 6;
+  optional Direction direction = 7;
+  optional uint64 rx_bytes = 8;
+  optional uint64 tx_bytes = 9;
+  optional ApplicationProtocol application_protocol = 10;
+}
+
+// A report of all the traffic activity for a particular process.
+message NetworkFlowEvent{
+  optional Process parent_process = 1;
+  optional Process process = 2;
+  repeated NetworkFlow network_flow = 3;
+}
+
+
+message Socket {
+  optional NetworkProtocol protocol = 1;
+  optional string bind_addr = 2;
+  optional uint64 bind_port = 3;
+  optional SocketType socket_type = 4;
+}
+
+// Acting process is listening for connections on a socket.
+message NetworkSocketListenEvent {
+  optional Process parent_process = 1;
+  optional Process process = 2;
+  optional Socket socket = 3;
+}
+
+// Unified Event Structures.
+
+// Singular sub-event of any type.
+message SecurityTelemetryEvent {
+  optional CommonEventVariantDataFields common = 1;
+  oneof variant_type {
+    ProcessExecEvent process_exec = 2;
+    ProcessTerminateEvent process_terminate = 3;
+    NetworkFlowEvent network_flow = 4;
+    NetworkSocketListenEvent network_socket_listen = 5;
+    AgentStartEvent agent_start = 6;
+    AgentHeartbeatEvent agent_heartbeat = 7;
+  }
+}
+
+// Super message capable of containing repeated sub events.
+message SecurityTelemetryBatch{
+  optional CommonEventDataFields common = 1;
+  repeated SecurityTelemetryEvent batched_events = 2;
+}

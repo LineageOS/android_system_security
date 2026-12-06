@@ -22,6 +22,7 @@
 #include <aidl/android/hardware/security/keymint/IRemotelyProvisionedComponent.h>
 #include <aidl/android/hardware/security/keymint/MacedPublicKey.h>
 #include <aidl/android/hardware/security/keymint/RpcHardwareInfo.h>
+#include <android-base/file.h>
 #include <android-base/properties.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -423,4 +424,106 @@ TEST(LibRkpFactoryExtractionTests, parseCommaDelimitedString) {
     ASSERT_TRUE(rpcSet.count("avf") == 1);
     ASSERT_TRUE(rpcSet.count("strongbox") == 1);
     ASSERT_TRUE(rpcSet.count("Strongbox") == 1);
+}
+
+class ReadCertFileTest : public ::testing::Test {
+  protected:
+    TemporaryDir temp_dir_;
+};
+
+TEST_F(ReadCertFileTest, Success) {
+    TemporaryFile temp_file(temp_dir_.path);
+    std::string expected_content = "cert data";
+    ASSERT_TRUE(android::base::WriteStringToFile(expected_content, temp_file.path));
+
+    auto result = ReadCertFile(temp_file.path);
+    ASSERT_TRUE(result.ok()) << result.error().message();
+    std::string actual_content(reinterpret_cast<const char*>(result->data()), result->size());
+    EXPECT_EQ(actual_content, expected_content);
+}
+
+TEST_F(ReadCertFileTest, NonExistentFile) {
+    auto result = ReadCertFile("/path/to/nothing");
+    EXPECT_FALSE(result.ok());
+    EXPECT_THAT(result.error().message(), testing::HasSubstr("Failed to open file"));
+}
+
+TEST_F(ReadCertFileTest, EmptyFile) {
+    TemporaryFile temp_file(temp_dir_.path);
+    auto result = ReadCertFile(temp_file.path);
+    EXPECT_FALSE(result.ok());
+    EXPECT_THAT(result.error().message(), testing::HasSubstr("File is empty"));
+}
+
+class ReadCertsFromPathTest : public ::testing::Test {
+  protected:
+    TemporaryDir temp_dir_;
+};
+
+TEST_F(ReadCertsFromPathTest, SuccessSingleFile) {
+    TemporaryFile temp_file(temp_dir_.path);
+    std::string expected_content = "some certificate data";
+    ASSERT_TRUE(android::base::WriteStringToFile(expected_content, temp_file.path));
+
+    auto result = ReadCertsFromPath(temp_file.path);
+    ASSERT_TRUE(result.ok()) << result.error().message();
+    ASSERT_EQ(result->size(), 1);
+    std::string actual_content(reinterpret_cast<const char*>((*result)[0].data()),
+                               (*result)[0].size());
+    EXPECT_EQ(actual_content, expected_content);
+}
+
+TEST_F(ReadCertsFromPathTest, SuccessDirectory) {
+    std::string cert1_data = "cert1 data";
+    std::string cert2_data = "cert2 data";
+
+    std::string cert1_path = std::string(temp_dir_.path) + "/cert1.der";
+    std::string cert2_path = std::string(temp_dir_.path) + "/cert2.der";
+
+    ASSERT_TRUE(android::base::WriteStringToFile(cert1_data, cert1_path));
+    ASSERT_TRUE(android::base::WriteStringToFile(cert2_data, cert2_path));
+
+    auto result = ReadCertsFromPath(temp_dir_.path);
+    ASSERT_TRUE(result.ok()) << result.error().message();
+    ASSERT_EQ(result->size(), 2);
+
+    std::vector<std::string> results;
+    for (const auto& bytes : *result) {
+        results.push_back(std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+    }
+    EXPECT_THAT(results, testing::UnorderedElementsAre(cert1_data, cert2_data));
+}
+
+TEST_F(ReadCertsFromPathTest, NonExistentPath) {
+    auto result = ReadCertsFromPath("/path/to/nothing/that/exists");
+    EXPECT_FALSE(result.ok());
+    EXPECT_THAT(result.error().message(), testing::HasSubstr("does not exist"));
+}
+
+TEST_F(ReadCertsFromPathTest, EmptyFile) {
+    TemporaryFile temp_file(temp_dir_.path);
+
+    auto result = ReadCertsFromPath(temp_file.path);
+    EXPECT_FALSE(result.ok());
+    EXPECT_THAT(result.error().message(), testing::HasSubstr("is empty"));
+}
+
+TEST_F(ReadCertsFromPathTest, EmptyDirectory) {
+    auto result = ReadCertsFromPath(temp_dir_.path);
+    EXPECT_FALSE(result.ok());
+    EXPECT_THAT(result.error().message(), testing::HasSubstr("No files found in directory"));
+}
+
+TEST(ReadUdsCertificatesTest, SimpleWrapperTest) {
+    TemporaryDir temp_dir;
+    TemporaryFile temp_file(temp_dir.path);
+    std::string expected_content = "wrapper test data";
+    ASSERT_TRUE(android::base::WriteStringToFile(expected_content, temp_file.path));
+
+    auto result = ReadUdsCertificates(temp_file.path);
+    ASSERT_TRUE(result.ok()) << result.error().message();
+    ASSERT_EQ(result->size(), 1);
+    std::string actual_content(reinterpret_cast<const char*>((*result)[0].data()),
+                               (*result)[0].size());
+    EXPECT_EQ(actual_content, expected_content);
 }

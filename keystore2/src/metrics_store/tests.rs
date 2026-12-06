@@ -19,7 +19,7 @@ use android_hardware_security_keymint::aidl::android::hardware::security::keymin
     SecurityLevel::SecurityLevel, Tag::Tag,
 };
 use android_security_metrics::aidl::android::security::metrics::{
-    Algorithm::Algorithm as MetricsAlgorithm,
+    Algorithm::Algorithm as MetricsAlgorithm, AuthTimeout::AuthTimeout as MetricsAuthTimeout,
     HardwareAuthenticatorType::HardwareAuthenticatorType as MetricsAuthType,
     SecurityLevel::SecurityLevel as MetricsSecurityLevel,
 };
@@ -300,10 +300,6 @@ fn test_algorithm() {
 
 #[test]
 fn test_log_key_creation_per_uid() {
-    if !keystore2_flags::atoms_v2() {
-        return;
-    }
-
     let uid = 12345;
     let sec_level = SecurityLevel::TRUSTED_ENVIRONMENT;
     let params = vec![create_key_param_with_algorithm(Algorithm::RSA)];
@@ -314,6 +310,7 @@ fn test_log_key_creation_per_uid() {
                 && payload.security_level
                     == MetricsSecurityLevel::SECURITY_LEVEL_TRUSTED_ENVIRONMENT
                 && payload.algorithm == MetricsAlgorithm::RSA
+                && payload.auth_timeout == MetricsAuthTimeout::AUTH_TIMEOUT_NONE
         } else {
             false
         }
@@ -335,10 +332,6 @@ fn test_log_key_creation_per_uid() {
 
 #[test]
 fn test_log_key_creation_per_uid_verify_fields() {
-    if !keystore2_flags::atoms_v2() {
-        return;
-    }
-
     let uid = 67890;
     let sec_level = SecurityLevel::STRONGBOX;
     let params = vec![
@@ -361,6 +354,7 @@ fn test_log_key_creation_per_uid_verify_fields() {
                     && payload.algorithm == MetricsAlgorithm::EC
                     && payload.user_auth_type == MetricsAuthType::FINGERPRINT
                     && payload.attestation_requested
+                    && payload.auth_timeout == MetricsAuthTimeout::AUTH_TIMEOUT_PER_OP
             } else {
                 false
             }
@@ -369,11 +363,127 @@ fn test_log_key_creation_per_uid_verify_fields() {
 }
 
 #[test]
-fn test_log_key_operation_per_uid() {
-    if !keystore2_flags::atoms_v2() {
-        return;
-    }
+fn test_log_key_creation_per_uid_auth_timeout() {
+    let test_cases = [
+        // Negative timeout is not possible in practice (the Java API throws an exception),
+        // but is included for complete code coverage.
+        (AuthType::PASSWORD, Some(-123), MetricsAuthTimeout::AUTH_TIMEOUT_UNSPECIFIED),
+        (AuthType::NONE, None, MetricsAuthTimeout::AUTH_TIMEOUT_NONE),
+        // Timeout is ignored if not auth-bound (AuthType::NONE). This case isn't technically
+        // possible, but is included for complete code coverage.
+        (AuthType::NONE, Some(30), MetricsAuthTimeout::AUTH_TIMEOUT_NONE),
+        // Timeout defaults to 0 seconds if not specified by the app.
+        (AuthType::FINGERPRINT, None, MetricsAuthTimeout::AUTH_TIMEOUT_PER_OP),
+        (AuthType::FINGERPRINT, Some(0), MetricsAuthTimeout::AUTH_TIMEOUT_PER_OP),
+        (AuthType::PASSWORD, Some(1), MetricsAuthTimeout::AUTH_TIMEOUT_WITHIN_ONE_SEC),
+        (AuthType::PASSWORD, Some(2), MetricsAuthTimeout::AUTH_TIMEOUT_WITHIN_TEN_SEC),
+        (AuthType::PASSWORD, Some(10), MetricsAuthTimeout::AUTH_TIMEOUT_WITHIN_TEN_SEC),
+        (AuthType::FINGERPRINT, Some(11), MetricsAuthTimeout::AUTH_TIMEOUT_WITHIN_ONE_MIN),
+        (AuthType::FINGERPRINT, Some(60), MetricsAuthTimeout::AUTH_TIMEOUT_WITHIN_ONE_MIN),
+        (AuthType::FINGERPRINT, Some(61), MetricsAuthTimeout::AUTH_TIMEOUT_WITHIN_FIVE_MIN),
+        (AuthType::FINGERPRINT, Some(300), MetricsAuthTimeout::AUTH_TIMEOUT_WITHIN_FIVE_MIN),
+        (AuthType::ANY, Some(301), MetricsAuthTimeout::AUTH_TIMEOUT_WITHIN_ONE_HOUR),
+        (AuthType::ANY, Some(3600), MetricsAuthTimeout::AUTH_TIMEOUT_WITHIN_ONE_HOUR),
+        (AuthType::ANY, Some(3601), MetricsAuthTimeout::AUTH_TIMEOUT_WITHIN_ONE_DAY),
+        (AuthType::ANY, Some(86400), MetricsAuthTimeout::AUTH_TIMEOUT_WITHIN_ONE_DAY),
+        (AuthType::ANY, Some(86401), MetricsAuthTimeout::AUTH_TIMEOUT_OVER_ONE_DAY),
+    ];
 
+    let uid = 99999;
+    let sec_level = SecurityLevel::TRUSTED_ENVIRONMENT;
+
+    for (auth_type, timeout_opt, expected_timeout) in test_cases {
+        let mut params = vec![
+            create_key_param_with_algorithm(Algorithm::AES),
+            create_key_param_with_auth_type(auth_type),
+        ];
+        if let Some(t) = timeout_opt {
+            params.push(KeyParameter {
+                tag: Tag::AUTH_TIMEOUT,
+                value: KeyParameterValue::Integer(t),
+            });
+        }
+
+        log_key_creation_event_stats(uid, sec_level, &params, KeyOrigin::GENERATED, &Ok(()));
+        let atoms = METRICS_STORE.get_atoms(AtomID::KEY_CREATION_PER_UID).unwrap();
+        let found = atoms.iter().any(|a| {
+            if let KeystoreAtomPayload::KeyCreationPerUid(ref payload) = a.payload {
+                payload.uid == uid && payload.auth_timeout == expected_timeout
+            } else {
+                false
+            }
+        });
+        assert!(
+            found,
+            "Expected payload with auth_timeout={:?} for timeout={:?}",
+            expected_timeout, timeout_opt
+        );
+    }
+}
+
+#[test]
+fn test_key_creation_per_uid_aggregation_by_timeout() {
+    let uid = 31337;
+    let sec_level = SecurityLevel::TRUSTED_ENVIRONMENT;
+
+    let build_params = |timeout: i32| {
+        vec![
+            create_key_param_with_algorithm(Algorithm::RSA),
+            create_key_param_with_auth_type(AuthType::FINGERPRINT),
+            KeyParameter { tag: Tag::AUTH_TIMEOUT, value: KeyParameterValue::Integer(timeout) },
+        ]
+    };
+
+    // 1. Log auth-bound key with 5 second timeout.
+    log_key_creation_event_stats(uid, sec_level, &build_params(5), KeyOrigin::GENERATED, &Ok(()));
+
+    // 2. Log auth-bound key with 120 second timeout.
+    log_key_creation_event_stats(uid, sec_level, &build_params(120), KeyOrigin::GENERATED, &Ok(()));
+
+    let atoms = METRICS_STORE.get_atoms(AtomID::KEY_CREATION_PER_UID).unwrap();
+    let ten_sec_atom = atoms
+        .iter()
+        .find(|a| {
+            matches!(a.payload, KeystoreAtomPayload::KeyCreationPerUid(ref p)
+            if p.uid == uid && p.auth_timeout == MetricsAuthTimeout::AUTH_TIMEOUT_WITHIN_TEN_SEC)
+        })
+        .expect("Should contain 10sec atom");
+    let initial_ten_sec_count = ten_sec_atom.count;
+
+    let five_min_atom = atoms
+        .iter()
+        .find(|a| {
+            matches!(a.payload, KeystoreAtomPayload::KeyCreationPerUid(ref p)
+            if p.uid == uid && p.auth_timeout == MetricsAuthTimeout::AUTH_TIMEOUT_WITHIN_FIVE_MIN)
+        })
+        .expect("Should contain 5min atom");
+    let initial_five_min_count = five_min_atom.count;
+
+    // 3. Log auth-bound key with 8 second timeout (to be in the same bucket as the first key).
+    log_key_creation_event_stats(uid, sec_level, &build_params(8), KeyOrigin::GENERATED, &Ok(()));
+
+    let atoms_after = METRICS_STORE.get_atoms(AtomID::KEY_CREATION_PER_UID).unwrap();
+    let ten_sec_after = atoms_after
+        .iter()
+        .find(|a| {
+            matches!(a.payload, KeystoreAtomPayload::KeyCreationPerUid(ref p)
+            if p.uid == uid && p.auth_timeout == MetricsAuthTimeout::AUTH_TIMEOUT_WITHIN_TEN_SEC)
+        })
+        .unwrap();
+    let five_min_after = atoms_after
+        .iter()
+        .find(|a| {
+            matches!(a.payload, KeystoreAtomPayload::KeyCreationPerUid(ref p)
+            if p.uid == uid && p.auth_timeout == MetricsAuthTimeout::AUTH_TIMEOUT_WITHIN_FIVE_MIN)
+        })
+        .unwrap();
+
+    assert_eq!(ten_sec_after.count, initial_ten_sec_count + 1);
+    assert_eq!(five_min_after.count, initial_five_min_count);
+}
+
+#[test]
+fn test_log_key_operation_per_uid() {
     let uid = 54321;
     let sec_level = SecurityLevel::STRONGBOX;
 
@@ -418,10 +528,6 @@ fn test_log_key_operation_per_uid() {
 
 #[test]
 fn test_log_operation_latency_aggregation() {
-    if !keystore2_flags::atoms_v2() {
-        return;
-    }
-
     let params = vec![create_key_param_with_algorithm(Algorithm::RSA)];
     let sec_level = SecurityLevel::TRUSTED_ENVIRONMENT;
 
@@ -471,10 +577,6 @@ fn test_log_operation_latency_aggregation() {
 
 #[test]
 fn test_log_operation_latency_outcomes() {
-    if !keystore2_flags::atoms_v2() {
-        return;
-    }
-
     let params = vec![create_key_param_with_algorithm(Algorithm::RSA)];
     let sec_level = SecurityLevel::TRUSTED_ENVIRONMENT;
 
@@ -519,10 +621,6 @@ fn test_log_operation_latency_outcomes() {
 
 #[test]
 fn test_log_operation_latency_eccurve() {
-    if !keystore2_flags::atoms_v2() {
-        return;
-    }
-
     let params = vec![
         create_key_param_with_algorithm(Algorithm::EC),
         KeyParameter { tag: Tag::EC_CURVE, value: KeyParameterValue::EcCurve(EcCurve::P_256) },
@@ -546,10 +644,6 @@ fn test_log_operation_latency_eccurve() {
 
 #[test]
 fn test_log_operation_latency_mldsa() {
-    if !keystore2_flags::atoms_v2() {
-        return;
-    }
-
     let params = vec![
         create_key_param_with_algorithm(Algorithm::ML_DSA),
         create_key_param_with_mldsa_variant(MlDsaVariant::ML_DSA_65),
@@ -607,10 +701,6 @@ fn test_round_streaming_logic() {
 
 #[test]
 fn test_log_key_operation_streaming_stats() {
-    if !keystore2_flags::atoms_v2() {
-        return;
-    }
-
     let algorithm = MetricsAlgorithm::RSA;
     let is_success = true;
 

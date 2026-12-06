@@ -25,7 +25,7 @@ use android_hardware_security_keymint::aidl::android::hardware::security::keymin
     KeyPurpose::KeyPurpose, SecurityLevel::SecurityLevel,
 };
 use anyhow::{Context, Result};
-use keystore2_crypto::{hkdf_expand, ZVec, AES_256_KEY_LENGTH};
+use keystore2_crypto::{hkdf_expand, ShaVariant, ZVec, AES_256_KEY_LENGTH};
 use log::{error, info};
 use std::{collections::VecDeque, convert::TryFrom};
 
@@ -222,13 +222,15 @@ impl BootLevelKeyCache {
         // so `self.current + self.cache.len()` is the first boot level not in the cache.
         let first_not_cached = self.current.0 + self.cache.len();
 
+        let sha_variant = ShaVariant::Sha256;
         // Grow the cache forwards until it contains the desired boot level.
         for _level in first_not_cached..=boot_level.0 {
             // We check at the start that cache is non-empty and future iterations only push,
             // so this must unwrap.
             let highest_key = self.cache.back().unwrap();
-            let next_key = hkdf_expand(Self::HKDF_KEY_SIZE, highest_key, Self::HKDF_ADVANCE)
-                .context(ks_err!("Advancing key one step"))?;
+            let next_key =
+                hkdf_expand(Self::HKDF_KEY_SIZE, highest_key, Self::HKDF_ADVANCE, sha_variant)
+                    .context(ks_err!("Advancing key one step ({sha_variant})"))?;
             self.cache.push_back(next_key);
         }
 
@@ -275,11 +277,12 @@ impl BootLevelKeyCache {
         out_len: usize,
         info: &[u8],
     ) -> Result<Option<ZVec>> {
+        let sha_variant = ShaVariant::Sha256;
         self.get_hkdf_key(boot_level)
             .context(ks_err!("Looking up HKDF key"))?
-            .map(|k| hkdf_expand(out_len, k, info))
+            .map(|k| hkdf_expand(out_len, k, info, sha_variant))
             .transpose()
-            .context(ks_err!("Calling hkdf_expand"))
+            .context(ks_err!("Calling hkdf_expand ({sha_variant})"))
     }
 
     /// Return the AES-256-GCM key for the current boot level.

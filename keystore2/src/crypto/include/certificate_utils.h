@@ -24,6 +24,7 @@
 #include <memory>
 #include <optional>
 #include <variant>
+#include <vector>
 
 namespace keystore {
 // We use boringssl error codes. Error codes that we add are folded into LIB_USER.

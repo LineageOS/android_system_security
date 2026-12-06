@@ -66,6 +66,7 @@ rust_defaults {
         "librustutils",
         "libserde",
         "libserde_cbor",
+        "libstatic_assertions",
         "libthiserror",
         "libtokio",
         "libwatchdog_rs",

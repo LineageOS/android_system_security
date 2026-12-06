@@ -118,6 +118,7 @@ cc_binary {
         "KeystoreHmacKey.cpp",
         "odsign_main.cpp",
         "StatsReporter.cpp",
+        "CompOsAppPublicKeyManager.cpp",
     ],
     generated_headers: ["statslog_odsign.h"],
 
@@ -126,15 +127,19 @@ cc_binary {
     static_libs: [
         "libsigningutils",
         "lib_odsign_proto",
+        "android.content.pm.flags-aconfig-cc",
+        "libaconfig_storage_read_api_cc",
     ],
     shared_libs: [
         "android.system.keystore2-V1-cpp",
         "android.hardware.security.keymint-V1-cpp",
         "libbase",
+        "libcom_android_compos_key_cache",
         "libbinder",
         "libcrypto",
         "libcrypto_utils",
         "libfsverity",
+        "liblog",
         "liblogwrap",
         "libprotobuf-cpp-lite",
         "libstatspull",

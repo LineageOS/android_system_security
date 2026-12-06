@@ -23,7 +23,7 @@ use keystore2_crypto::{
     aes_gcm_decrypt, aes_gcm_encrypt, ec_key_generate_key, ec_key_get0_public_key,
     ec_key_marshal_private_key, ec_key_parse_private_key, ec_point_oct_to_point,
     ec_point_point_to_oct, ecdh_compute_key, generate_random_data, hkdf_expand, hkdf_extract,
-    hmac_sha256, parse_subject_from_certificate, EcdhComputeKeyVersion, Password, ZVec,
+    hmac_sha256, parse_subject_from_certificate, EcdhComputeKeyVersion, Password, ShaVariant, ZVec,
 };
 use keystore2_hal_names::get_hidl_instances;
 use keystore2_selinux::{check_access, setcon, Backend, Context, KeystoreKeyBackend};
@@ -71,11 +71,20 @@ enum FuzzCommand<'a> {
         salt: &'a [u8],
         key_length: usize,
     },
-    HkdfExtract {
+    HkdfExtractSha256 {
         hkdf_secret: &'a [u8],
         hkdf_salt: &'a [u8],
     },
-    HkdfExpand {
+    HkdfExtractSha512 {
+        hkdf_secret: &'a [u8],
+        hkdf_salt: &'a [u8],
+    },
+    HkdfExpandSha256 {
+        out_len: usize,
+        hkdf_prk: &'a [u8],
+        hkdf_info: &'a [u8],
+    },
+    HkdfExpandSha512 {
         out_len: usize,
         hkdf_prk: &'a [u8],
         hkdf_info: &'a [u8],
@@ -145,11 +154,27 @@ fuzz_target!(|commands: Vec<FuzzCommand>| {
                 let _res =
                     Password::from(pw).derive_key_pbkdf2(salt, key_length % MAX_SIZE_MODIFIER);
             }
-            FuzzCommand::HkdfExtract { hkdf_secret, hkdf_salt } => {
-                let _res = hkdf_extract(hkdf_secret, hkdf_salt);
+            FuzzCommand::HkdfExtractSha256 { hkdf_secret, hkdf_salt } => {
+                let _res = hkdf_extract(hkdf_secret, hkdf_salt, ShaVariant::Sha256);
             }
-            FuzzCommand::HkdfExpand { out_len, hkdf_prk, hkdf_info } => {
-                let _res = hkdf_expand(out_len % MAX_SIZE_MODIFIER, hkdf_prk, hkdf_info);
+            FuzzCommand::HkdfExtractSha512 { hkdf_secret, hkdf_salt } => {
+                let _res = hkdf_extract(hkdf_secret, hkdf_salt, ShaVariant::Sha512);
+            }
+            FuzzCommand::HkdfExpandSha256 { out_len, hkdf_prk, hkdf_info } => {
+                let _res = hkdf_expand(
+                    out_len % MAX_SIZE_MODIFIER,
+                    hkdf_prk,
+                    hkdf_info,
+                    ShaVariant::Sha256,
+                );
+            }
+            FuzzCommand::HkdfExpandSha512 { out_len, hkdf_prk, hkdf_info } => {
+                let _res = hkdf_expand(
+                    out_len % MAX_SIZE_MODIFIER,
+                    hkdf_prk,
+                    hkdf_info,
+                    ShaVariant::Sha512,
+                );
             }
             FuzzCommand::PublicPrivateKey { ec_priv_buf, ec_oct_buf, ecdh_compute_key_version } => {
                 let check_private_key = {

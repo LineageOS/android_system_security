@@ -185,7 +185,10 @@ impl Maintenance {
 
         if let Some(min_version) = min_version {
             if hw_info.versionNumber < min_version {
-                info!("skipping {name} for {sec_level:?} since its keymint version {} is less than the minimum required version {min_version}", hw_info.versionNumber);
+                info!(
+                    "skipping {name} for {sec_level:?} since its keymint version {} is less than the minimum required version {min_version}",
+                    hw_info.versionNumber
+                );
                 return Ok(());
             }
         }
@@ -433,7 +436,10 @@ impl Maintenance {
         }
 
         // Display database top key counts per uid.
-        writeln!(f, "Top-{KEYS_PER_UID_MAX_UIDS} per-uid key counts (where > {KEYS_PER_UID_MIN_KEY_COUNT} keys):")?;
+        writeln!(
+            f,
+            "Top-{KEYS_PER_UID_MAX_UIDS} per-uid key counts (where > {KEYS_PER_UID_MIN_KEY_COUNT} keys):"
+        )?;
         DB.with(|db| -> std::io::Result<()> {
             let mut db = db.borrow_mut();
             let counts = db
@@ -549,7 +555,7 @@ impl Maintenance {
     }
 
     fn encode_module_info(module_info: Vec<ModuleInfo>) -> Result<Vec<u8>, der::Error> {
-        SetOfVec::<ModuleInfo>::from_iter(module_info.into_iter())?.to_der()
+        SetOfVec::<ModuleInfo>::from_iter(module_info)?.to_der()
     }
 }
 

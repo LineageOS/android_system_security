@@ -3250,7 +3250,7 @@ fn trace_blob_counts(db: &mut KeystoreDB, prefix: &str, msg: &str) {
 }
 
 macro_rules! time {
-    { $f:expr } => {
+    { $f:expr_2021 } => {
         if MAX_LOG_LEVEL >= log::LevelFilter::Debug {
             let start = std::time::Instant::now();
             let result = $f;

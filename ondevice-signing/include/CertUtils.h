@@ -17,6 +17,7 @@
 #pragma once
 
 #include <functional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -48,4 +49,8 @@ android::base::Result<std::vector<uint8_t>> extractPublicKeyFromX509(const std::
 
 android::base::Result<void> verifySignature(const std::string& message,
                                             const std::string& signature,
+                                            const std::vector<uint8_t>& publicKey);
+
+android::base::Result<void> verifySignature(std::span<const uint8_t> message,
+                                            std::span<const uint8_t> signature,
                                             const std::vector<uint8_t>& publicKey);

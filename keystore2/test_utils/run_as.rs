@@ -35,7 +35,6 @@ use nix::unistd::{
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::marker::PhantomData;
-use std::os::fd::AsRawFd;
 use std::os::fd::OwnedFd;
 
 /// Newtype string error, which can be serialized and transferred out from a sub-process.
@@ -72,7 +71,7 @@ impl std::error::Error for Error {}
 /// This is useful for test code that is `run_as`, so failures are more accessible.
 #[macro_export]
 macro_rules! expect {
-    ($cond:expr $(,)?) => {{
+    ($cond:expr_2021 $(,)?) => {{
         let result = $cond;
         if !result {
             return Err($crate::run_as::Error(format!(
@@ -83,7 +82,7 @@ macro_rules! expect {
             )));
         }
     }};
-    ($cond:expr, $($arg:tt)+) => {{
+    ($cond:expr_2021, $($arg:tt)+) => {{
         let result = $cond;
         if !result {
             return Err($crate::run_as::Error(format!(
@@ -101,7 +100,7 @@ macro_rules! expect {
 /// This is useful for test code that is `run_as`, so failures are more accessible.
 #[macro_export]
 macro_rules! expect_eq {
-    ($left:expr, $right:expr $(,)?) => {{
+    ($left:expr_2021, $right:expr_2021 $(,)?) => {{
         let left = $left;
         let right = $right;
         if left != right {
@@ -114,7 +113,7 @@ macro_rules! expect_eq {
             )));
         }
     }};
-    ($left:expr, $right:expr, $($arg:tt)+) => {{
+    ($left:expr_2021, $right:expr_2021, $($arg:tt)+) => {{
         let left = $left;
         let right = $right;
         if left != right {
@@ -145,7 +144,7 @@ struct PipeReader(OwnedFd);
 
 impl Read for PipeReader {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let bytes = nix_read(self.0.as_raw_fd(), buf)?;
+        let bytes = nix_read(&self.0, buf)?;
         Ok(bytes)
     }
 }

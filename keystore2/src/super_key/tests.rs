@@ -26,7 +26,7 @@ const TEST_KEY_ALIAS: &str = "TEST_KEY";
 const TEST_BOOT_KEY_ALIAS: &str = "TEST_BOOT_KEY";
 
 pub fn generate_password_blob() -> Password<'static> {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let mut password = vec![0u8; 64];
     rng.fill_bytes(&mut password);
 

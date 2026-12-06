@@ -370,7 +370,7 @@ macro_rules! implement_class {
         $enum_vis:vis enum $enum_name:ident {
             $(
                 $(#[$($emeta:tt)+])*
-                $vname:ident$( = $vval:expr)?
+                $vname:ident$( = $vval:expr_2021)?
             ),* $(,)?
         }
     ) => {
@@ -422,7 +422,7 @@ macro_rules! implement_class {
         $class_name:ident
         $(#[$enum_meta:meta])*
         $enum_vis:vis enum $enum_name:ident {
-            $next_val:expr;
+            $next_val:expr_2021;
             [$($out:tt)*]
             [
                 [$(#[$mout:meta])*]
@@ -430,7 +430,7 @@ macro_rules! implement_class {
                     #[selinux(name = $selinux_name:ident)]
                     $(#[$($mtail:tt)+])*
                 ]
-                $vname:ident = $vval:expr,
+                $vname:ident = $vval:expr_2021,
                 $($tail:tt)*
             ]
         }
@@ -459,7 +459,7 @@ macro_rules! implement_class {
         $class_name:ident
         $(#[$enum_meta:meta])*
         $enum_vis:vis enum $enum_name:ident {
-            $next_val:expr;
+            $next_val:expr_2021;
             [$($out:tt)*]
             [
                 [$(#[$mout:meta])*]
@@ -495,7 +495,7 @@ macro_rules! implement_class {
         $class_name:ident
         $(#[$enum_meta:meta])*
         $enum_vis:vis enum $enum_name:ident {
-            $next_val:expr;
+            $next_val:expr_2021;
             [$($out:tt)*]
             [
                 [$(#[$mout:meta])*]
@@ -503,7 +503,7 @@ macro_rules! implement_class {
                     #[$front:meta]
                     $(#[$($mtail:tt)+])*
                 ]
-                $vname:ident$( = $vval:expr)?,
+                $vname:ident$( = $vval:expr_2021)?,
                 $($tail:tt)*
             ]
         }
@@ -535,7 +535,7 @@ macro_rules! implement_class {
         $class_name:ident
         $(#[$enum_meta:meta])*
         $enum_vis:vis enum $enum_name:ident {
-            $next_val:expr;
+            $next_val:expr_2021;
             [$($out:tt)*]
             []
         }
@@ -557,7 +557,7 @@ macro_rules! implement_class {
         $enum_vis:vis enum $enum_name:ident {
             $(
                 $(#[$emeta:meta])*
-                $selinux_name:ident $vname:ident = $vval:expr,
+                $selinux_name:ident $vname:ident = $vval:expr_2021,
             )*
         }
     ) => {
@@ -676,13 +676,13 @@ mod tests {
             // the permission string intact. So we map the identifier name on use_ while using
             // the permission string "use". In all other cases we can simply use the stringified
             // identifier as permission string.
-            (use, $privileged:expr) => {
+            (use, $privileged:expr_2021) => {
                 check_key_perm!(use_, $privileged, "use");
             };
-            ($perm:ident, $privileged:expr) => {
+            ($perm:ident, $privileged:expr_2021) => {
                 check_key_perm!($perm, $privileged, stringify!($perm));
             };
-            ($perm:ident, $privileged:expr, $p_str:expr) => {
+            ($perm:ident, $privileged:expr_2021, $p_str:expr_2021) => {
                 #[test]
                 fn $perm() -> Result<()> {
                     android_logger::init_once(

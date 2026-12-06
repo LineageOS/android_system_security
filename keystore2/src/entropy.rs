@@ -77,11 +77,14 @@ pub fn register_feeder() {
         for (i, (km_dev, security_level)) in devices_to_feed.iter().enumerate() {
             let offset = i * ENTROPY_SIZE;
             let sub_data = &data[offset..(offset + ENTROPY_SIZE)];
-            if let Err(e) = km_dev.addRngEntropy(sub_data) {
-                error!("Failed to feed entropy to KeyMint device: {e:?}");
-            } else {
-                security_level_manager::reset(*security_level);
-                info.last_feed.insert(*security_level, now);
+            match km_dev.addRngEntropy(sub_data) {
+                Err(e) => {
+                    error!("Failed to feed entropy to KeyMint device: {e:?}");
+                }
+                _ => {
+                    security_level_manager::reset(*security_level);
+                    info.last_feed.insert(*security_level, now);
+                }
             }
         }
     });

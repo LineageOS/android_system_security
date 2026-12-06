@@ -18,11 +18,14 @@
 
 #include <aidl/android/hardware/security/keymint/IRemotelyProvisionedComponent.h>
 #include <android-base/properties.h>
+#include <android-base/result.h>
 #include <android/binder_manager.h>
 #include <cppbor.h>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <keymaster/cppcose/cppcose.h>
 #include <remote_prov/remote_prov_utils.h>
@@ -104,6 +107,7 @@ CborResult<Array> composeCertificateRequestV1(const ProtectedData& protectedData
         return {nullptr, errMsg};
     }
 
+    // Unverified device info is not needed for device uploads, so we just add an empty map.
     Array deviceInfo = Array().add(parsedVerifiedDeviceInfo.moveValue()).add(Map());
 
     auto certificateRequest = std::make_unique<Array>();
@@ -206,7 +210,8 @@ CborResult<Array> composeCertificateRequestV3(const std::vector<uint8_t>& csr) {
 }
 
 CborResult<Array> getCsrV3(std::string_view componentName, IRemotelyProvisionedComponent* irpc,
-                           bool selfTest, bool strict, bool allowDegenerate, bool requireUdsCerts) {
+                           bool selfTest, bool strict, bool allowDegenerate, bool requireUdsCerts,
+                           const std::vector<std::vector<uint8_t>>& udsTrustAnchors) {
     std::vector<uint8_t> csr;
     std::vector<MacedPublicKey> emptyKeys;
     const std::vector<uint8_t> challenge = generateChallenge();
@@ -229,7 +234,7 @@ CborResult<Array> getCsrV3(std::string_view componentName, IRemotelyProvisionedC
     if (selfTest) {
         auto result = verifyFactoryCsr(/*keysToSign=*/cppbor::Array(), csr, hwInfo,
                                        std::string(componentName), challenge, strict,
-                                       allowDegenerate, requireUdsCerts);
+                                       allowDegenerate, requireUdsCerts, udsTrustAnchors);
         if (!result) {
             std::cerr << "Self test failed for IRemotelyProvisionedComponent '" << componentName
                       << "'. Error message: '" << result.message() << "'." << std::endl;
@@ -241,7 +246,8 @@ CborResult<Array> getCsrV3(std::string_view componentName, IRemotelyProvisionedC
 }
 
 CborResult<Array> getCsr(std::string_view componentName, IRemotelyProvisionedComponent* irpc,
-                         bool selfTest, bool strict, bool allowDegenerate, bool requireUdsCerts) {
+                         bool selfTest, bool strict, bool allowDegenerate, bool requireUdsCerts,
+                         const std::vector<std::vector<uint8_t>>& udsTrustAnchors) {
     RpcHardwareInfo hwInfo;
     auto status = irpc->getHardwareInfo(&hwInfo);
     if (!status.isOk()) {
@@ -259,7 +265,8 @@ CborResult<Array> getCsr(std::string_view componentName, IRemotelyProvisionedCom
         }
         return getCsrV1(componentName, irpc);
     } else {
-        return getCsrV3(componentName, irpc, selfTest, strict, allowDegenerate, requireUdsCerts);
+        return getCsrV3(componentName, irpc, selfTest, strict, allowDegenerate, requireUdsCerts,
+                        udsTrustAnchors);
     }
 }
 
@@ -274,4 +281,61 @@ std::unordered_set<std::string> parseCommaDelimited(const std::string& input) {
         }
     }
     return result;
+}
+
+android::base::Result<std::vector<uint8_t>> ReadCertFile(const std::filesystem::path& filePath) {
+    std::ifstream file(filePath, std::ios::binary);
+    if (!file) {
+        return android::base::Error() << "Failed to open file: " << filePath;
+    }
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)),
+                               std::istreambuf_iterator<char>());
+    if (bytes.empty()) {
+        return android::base::Error() << "File is empty: " << filePath;
+    }
+    return bytes;
+}
+
+android::base::Result<std::vector<std::vector<uint8_t>>>
+ReadCertsFromPath(const std::filesystem::path& path) {
+    std::vector<std::vector<uint8_t>> certs;
+    namespace fs = std::filesystem;
+
+    if (!fs::exists(path)) {
+        return android::base::Error() << "Path does not exist: " << path;
+    }
+
+    if (!(fs::is_directory(path) || fs::is_regular_file(path))) {
+        return android::base::Error() << "Path is not a file or directory: " << path;
+    }
+
+    if (fs::is_regular_file(path)) {
+        auto certOrErr = ReadCertFile(path);
+        if (!certOrErr.ok()) {
+            return certOrErr.error();
+        }
+        certs.push_back(std::move(*certOrErr));
+        return certs;
+    }
+
+    // path must be a directory
+    for (const auto& entry : fs::directory_iterator(path)) {
+        if (entry.is_regular_file()) {
+            auto certOrErr = ReadCertFile(entry.path());
+            if (!certOrErr.ok()) {
+                return certOrErr.error();
+            }
+            certs.push_back(std::move(*certOrErr));
+        }
+    }
+    if (certs.empty()) {
+        return android::base::Error() << "No files found in directory: " << path;
+    }
+
+    return certs;
+}
+
+android::base::Result<std::vector<std::vector<uint8_t>>>
+ReadUdsCertificates(const std::filesystem::path& path) {
+    return ReadCertsFromPath(path);
 }

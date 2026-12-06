@@ -13,20 +13,52 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 #include "StatsReporter.h"
+
 #include <android-base/logging.h>
-#include <stdlib.h>
-#include <string>
 #include <sys/stat.h>
+
+#include <filesystem>
+#include <fstream>
 
 // Keep these constants in sync with those in OdsignStatsLogger.java.
 constexpr const char* kOdsignMetricsFile = "/data/misc/odsign/metrics/odsign-metrics.txt";
 constexpr const char* kComposMetricName = "comp_os_artifacts_check_record";
+constexpr const char* kComposKeyCacheMetricName = "comp_os_key_cache_record";
 constexpr const char* kOdsignMetricName = "odsign_record";
 
+namespace {
+// Converts key cache status code to statsd enum value.
+int32_t toStatsdKeyCacheStatus(ACompOs_KeyCache_Status status) {
+    using namespace art::metrics::statsd;
+
+    switch (status) {
+    case ACOMPOS_KEY_CACHE_STATUS_SUCCESS:
+        return COMP_OS_KEY_CACHE_REPORTED__KEY_VALIDATION_STATUS__STATUS_SUCCESS;
+    case ACOMPOS_KEY_CACHE_STATUS_UNABLE_TO_RETRIEVE_PUBLIC_KEY:
+        return
+        COMP_OS_KEY_CACHE_REPORTED__KEY_VALIDATION_STATUS__STATUS_UNABLE_TO_RETRIEVE_PUBLIC_KEY;
+    case ACOMPOS_KEY_CACHE_STATUS_SIGNING_FAILURE:
+        return COMP_OS_KEY_CACHE_REPORTED__KEY_VALIDATION_STATUS__STATUS_SIGNING_FAILURE;
+    case ACOMPOS_KEY_CACHE_STATUS_UNABLE_TO_START_VM:
+        return COMP_OS_KEY_CACHE_REPORTED__KEY_VALIDATION_STATUS__STATUS_UNABLE_TO_START_VM;
+    case ACOMPOS_KEY_CACHE_STATUS_UNABLE_TO_VALIDATE_KEY_CACHE:
+        return
+        COMP_OS_KEY_CACHE_REPORTED__KEY_VALIDATION_STATUS__STATUS_UNABLE_TO_VALIDATE_KEY_CACHE;
+    case ACOMPOS_KEY_CACHE_STATUS_UNABLE_TO_SET_SYSTEM_PROPERTY:
+        return
+        COMP_OS_KEY_CACHE_REPORTED__KEY_VALIDATION_STATUS__STATUS_UNABLE_TO_SET_SYSTEM_PROPERTY;
+    case ACOMPOS_KEY_CACHE_STATUS_FAILURE:
+        return COMP_OS_KEY_CACHE_REPORTED__KEY_VALIDATION_STATUS__STATUS_FAILURE;
+    default:
+        return COMP_OS_KEY_CACHE_REPORTED__KEY_VALIDATION_STATUS__STATUS_UNSPECIFIED;
+    }
+}
+}  // namespace
+
 StatsReporter::~StatsReporter() {
-    if (comp_os_artifacts_check_record_ == nullptr && !odsign_record_enabled_) {
+    if (comp_os_artifacts_check_record_ == nullptr && comp_os_key_cache_record_ == nullptr &&
+        !odsign_record_enabled_) {
         LOG(INFO) << "Metrics report is empty";
 
         // Remove the metrics file if any old version of the file already exists
@@ -57,6 +89,20 @@ StatsReporter::~StatsReporter() {
                              << '\n';
     }
 
+    // Log CompOS key cache metrics to file for OdsignStatsLogger.
+    if (comp_os_key_cache_record_ != nullptr) {
+        odsign_metrics_file_ << kComposKeyCacheMetricName << ' '
+                             << comp_os_key_cache_record_->hashing_duration_ms << ' '
+                             << comp_os_key_cache_record_->validation_duration_ms << ' '
+                             << comp_os_key_cache_record_->retrieval_duration_ms << ' '
+                             << comp_os_key_cache_record_->regeneration_duration_ms << ' '
+                             << toStatsdKeyCacheStatus(comp_os_key_cache_record_->validation_status)
+                             << ' '
+                             << toStatsdKeyCacheStatus(
+                                    comp_os_key_cache_record_->regeneration_status)
+                             << '\n';
+    }
+
     if (odsign_record_enabled_) {
         odsign_metrics_file_ << kOdsignMetricName << ' ' << odsign_record_.status << '\n';
     }
@@ -72,4 +118,11 @@ StatsReporter::CompOsArtifactsCheckRecord* StatsReporter::GetOrCreateComposArtif
         comp_os_artifacts_check_record_ = std::make_unique<CompOsArtifactsCheckRecord>();
     }
     return comp_os_artifacts_check_record_.get();
+}
+
+StatsReporter::CompOsKeyCacheRecord* StatsReporter::GetOrCreateCompOsKeyCacheRecord() {
+    if (comp_os_key_cache_record_ == nullptr) {
+        comp_os_key_cache_record_ = std::make_unique<CompOsKeyCacheRecord>();
+    }
+    return comp_os_key_cache_record_.get();
 }

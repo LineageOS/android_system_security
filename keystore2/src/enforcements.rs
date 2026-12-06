@@ -505,25 +505,23 @@ impl Enforcements {
                 KeyParameterValue::CallerNonce => {
                     caller_nonce_allowed = true;
                 }
-                KeyParameterValue::ActiveDateTime(a) => {
-                    if !Enforcements::is_given_time_passed(*a, true) {
-                        return Err(Error::Km(Ec::KEY_NOT_YET_VALID))
-                            .context(ks_err!("key is not yet active."));
-                    }
+                KeyParameterValue::ActiveDateTime(a)
+                    if !Enforcements::is_given_time_passed(*a, true) =>
+                {
+                    return Err(Error::Km(Ec::KEY_NOT_YET_VALID))
+                        .context(ks_err!("key is not yet active."));
                 }
-                KeyParameterValue::OriginationExpireDateTime(o) => {
+                KeyParameterValue::OriginationExpireDateTime(o)
                     if (purpose == KeyPurpose::ENCRYPT || purpose == KeyPurpose::SIGN)
-                        && Enforcements::is_given_time_passed(*o, false)
-                    {
-                        return Err(Error::Km(Ec::KEY_EXPIRED)).context(ks_err!("key is expired."));
-                    }
+                        && Enforcements::is_given_time_passed(*o, false) =>
+                {
+                    return Err(Error::Km(Ec::KEY_EXPIRED)).context(ks_err!("key is expired."));
                 }
-                KeyParameterValue::UsageExpireDateTime(u) => {
+                KeyParameterValue::UsageExpireDateTime(u)
                     if (purpose == KeyPurpose::DECRYPT || purpose == KeyPurpose::VERIFY)
-                        && Enforcements::is_given_time_passed(*u, false)
-                    {
-                        return Err(Error::Km(Ec::KEY_EXPIRED)).context(ks_err!("key is expired."));
-                    }
+                        && Enforcements::is_given_time_passed(*u, false) =>
+                {
+                    return Err(Error::Km(Ec::KEY_EXPIRED)).context(ks_err!("key is expired."));
                 }
                 KeyParameterValue::UserSecureID(s) => {
                     user_sids.push(SecureUserId(*s));

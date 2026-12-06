@@ -232,9 +232,7 @@ impl AsyncTask {
             // work, and that triggering thread may in turn have inherited the priority of a client
             // via a Binder transaction.  Make sure this new thread's priority is at least the
             // default.
-            if keystore2_flags::renice_async_task() {
-                crate::utils::self_renice(0);
-            }
+            crate::utils::self_renice(0);
 
             let (ref condvar, ref state) = *cloned_state;
 

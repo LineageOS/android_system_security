@@ -41,8 +41,8 @@ use android_system_keystore2::aidl::android::system::keystore2::{
 };
 use anyhow::{Context, Result};
 use keystore2_crypto::{
-    aes_gcm_decrypt, aes_gcm_encrypt, generate_aes256_key, generate_salt, Password, ZVec,
-    AES_256_KEY_LENGTH,
+    aes_gcm_decrypt, aes_gcm_encrypt, generate_aes256_key, generate_salt, Password, ShaVariant,
+    ZVec, AES_256_KEY_LENGTH,
 };
 use log::{error, info, warn};
 use rustutils::android::system_properties::PropertyWatcher;
@@ -545,10 +545,11 @@ impl SuperKeyManager {
                 metadata.aead_tag(),
             ) {
                 (Some(&EncryptedBy::Password), Some(salt), Some(iv), Some(tag)) => {
+                    let sha_variant = ShaVariant::Sha256;
                     // Note that password encryption is AES no matter the value of algorithm.
-                    let key = pw
-                        .derive_key_hkdf(salt, AES_256_KEY_LENGTH)
-                        .context(ks_err!("Failed to derive key from password."))?;
+                    let key = pw.derive_key_hkdf(salt, AES_256_KEY_LENGTH, sha_variant).context(
+                        ks_err!("Failed to derive key from password (HKDF-{sha_variant})."),
+                    )?;
 
                     aes_gcm_decrypt(blob, iv, tag, &key).or_else(|_e| {
                         // Handle old key stored before the switch to HKDF.
@@ -590,10 +591,11 @@ impl SuperKeyManager {
         super_key: &[u8],
         pw: &Password,
     ) -> Result<(Vec<u8>, BlobMetaData)> {
+        let sha_variant = ShaVariant::Sha256;
         let salt = generate_salt().context("In encrypt_with_password: Failed to generate salt.")?;
         let derived_key = pw
-            .derive_key_hkdf(&salt, AES_256_KEY_LENGTH)
-            .context(ks_err!("Failed to derive key from password."))?;
+            .derive_key_hkdf(&salt, AES_256_KEY_LENGTH, sha_variant)
+            .context(ks_err!("Failed to derive key from password (HKDF-{sha_variant})."))?;
         let mut metadata = BlobMetaData::new();
         metadata.add(BlobMetaEntry::EncryptedBy(EncryptedBy::Password));
         metadata.add(BlobMetaEntry::Salt(salt));

@@ -32,7 +32,7 @@ use nix::unistd::{getuid, Gid, Uid};
 use rustutils::android::users::AID_USER_OFFSET;
 
 macro_rules! test_ec_sign_key_op_success {
-    ( $test_name:ident, $digest:expr, $ec_curve:expr ) => {
+    ( $test_name:ident, $digest:expr_2021, $ec_curve:expr_2021 ) => {
         #[test]
         fn $test_name() {
             perform_ec_sign_key_op_success(stringify!($test_name), $digest, $ec_curve);
@@ -41,7 +41,7 @@ macro_rules! test_ec_sign_key_op_success {
 }
 
 macro_rules! test_ec_sign_key_op_with_none_or_md5_digest {
-    ( $test_name:ident, $digest:expr, $ec_curve:expr ) => {
+    ( $test_name:ident, $digest:expr_2021, $ec_curve:expr_2021 ) => {
         #[test]
         fn $test_name() {
             perform_ec_sign_key_op_with_none_or_md5_digest(

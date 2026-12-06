@@ -767,6 +767,9 @@ static V4_0::KeyParameter convertKeyParameterToLegacy(const KMV1::KeyParameter& 
     case KMV1::Tag::ML_DSA_VARIANT:
         // This tag doesn't exist in KM < KeyMint 5.
         break;
+    case KMV1::Tag::ML_KEM_VARIANT:
+        // This tag doesn't exist in KM < KeyMint 6.
+        break;
     case KMV1::Tag::MAX_BOOT_LEVEL:
         // Does not exist in API level 30 or below.
         break;

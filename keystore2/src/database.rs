@@ -54,8 +54,8 @@ use crate::key_parameter::{KeyParameter, KeyParameterValue, Tag};
 use crate::ks_err;
 use crate::permission::KeyPermSet;
 use crate::utils::{
-    get_current_time_in_milliseconds, watchdog as wd, AndroidUserId, AppUid, Challenge,
-    SecureUserId, AID_USER_OFFSET,
+    AID_USER_OFFSET, AndroidUserId, AppUid, Challenge, SecureUserId,
+    get_current_time_in_milliseconds, watchdog as wd,
 };
 use crate::{
     error::{Error as KsError, ErrorCode, ResponseCode},
@@ -71,18 +71,17 @@ use android_security_metrics::aidl::android::security::metrics::{
 use android_system_keystore2::aidl::android::system::keystore2::{
     Domain::Domain, KeyDescriptor::KeyDescriptor,
 };
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use keystore2_crypto::ZVec;
 use log::info;
 #[cfg(not(test))]
 use rand::random;
 use rusqlite::{
-    params, params_from_iter,
+    Connection, OptionalExtension, ToSql, Transaction, params, params_from_iter,
     types::FromSql,
     types::FromSqlResult,
     types::ToSqlOutput,
     types::{FromSqlError, Value, ValueRef},
-    Connection, OptionalExtension, ToSql, Transaction,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -296,7 +295,7 @@ pub enum KeyType {
 }
 
 impl ToSql for KeyType {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput> {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
         Ok(ToSqlOutput::Owned(Value::Integer(match self {
             KeyType::Client => 0,
             KeyType::Super => 1,
@@ -337,7 +336,7 @@ impl From<SecurityLevel> for Uuid {
 }
 
 impl ToSql for Uuid {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput> {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
         self.0.to_sql()
     }
 }
@@ -373,7 +372,7 @@ pub enum EncryptedBy {
 }
 
 impl ToSql for EncryptedBy {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput> {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
         match self {
             Self::Password => Ok(ToSqlOutput::Owned(Value::Null)),
             Self::KeyId(id) => id.to_sql(),
@@ -431,7 +430,7 @@ impl DateTime {
 }
 
 impl ToSql for DateTime {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput> {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
         Ok(ToSqlOutput::Owned(Value::Integer(self.0)))
     }
 }
@@ -493,7 +492,7 @@ enum KeyLifeCycle {
 }
 
 impl ToSql for KeyLifeCycle {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput> {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
         match self {
             Self::Existing => Ok(ToSqlOutput::Owned(Value::Integer(0))),
             Self::Live => Ok(ToSqlOutput::Owned(Value::Integer(1))),
@@ -527,7 +526,7 @@ enum BlobState {
 }
 
 impl ToSql for BlobState {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput> {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
         match self {
             Self::Current => Ok(ToSqlOutput::Owned(Value::Integer(0))),
             Self::Superseded => Ok(ToSqlOutput::Owned(Value::Integer(1))),
@@ -611,11 +610,7 @@ impl KeyIdLockDb {
     /// lifecycle of the acquired lock.
     fn try_get(&self, key_id: i64) -> Option<KeyIdGuard> {
         let mut locked_keys = self.locked_keys.lock().unwrap();
-        if locked_keys.insert(key_id) {
-            Some(KeyIdGuard(key_id))
-        } else {
-            None
-        }
+        if locked_keys.insert(key_id) { Some(KeyIdGuard(key_id)) } else { None }
     }
 }
 
@@ -759,8 +754,17 @@ impl KeyEntry {
     pub fn pure_cert(&self) -> bool {
         self.pure_cert
     }
-    /// This returns true if the entry corresponds to an attested key.
-    /// A key is considered attested if it has an associated certificate chain.
+    /// Returns whether the entry corresponds to an attested key.
+    /// Important: This function does NOT cover the case of a user-provided
+    /// "attestKey" parameter where the key indicated by that parameter has the
+    /// purpose "ATTEST_KEY". In that case, the attested key does not have a
+    /// certificate chain even though it is attested and this function will
+    /// (incorrectly) return false. Instead, the attested key has a single
+    /// certificate signed by the "attestKey" key. In all other cases, a key is
+    /// attested iff it has a certificate chain. This "approximation" is
+    /// considered acceptable in the context of Keystore metrics because purpose
+    /// "ATTEST_KEY" accounts for a very small proportion of keys in the wild.
+    /// This function may not be suitable for use in other contexts.
     pub fn is_attested(&self) -> bool {
         self.cert_chain.is_some()
     }
@@ -779,7 +783,7 @@ impl SubComponentType {
 }
 
 impl ToSql for SubComponentType {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput> {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
         self.0.to_sql()
     }
 }
@@ -854,7 +858,7 @@ impl BootTime {
 }
 
 impl ToSql for BootTime {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput> {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
         Ok(ToSqlOutput::Owned(Value::Integer(self.0)))
     }
 }
@@ -1180,32 +1184,108 @@ impl KeystoreDB {
         Ok(persistent_path_str)
     }
 
+    /// Executes a SQLite PRAGMA or statement closure, retrying on `SQLITE_BUSY` or `SQLITE_LOCKED`.
+    ///
+    /// On system startup, `KeystoreDB::new` / `make_connection` is called concurrently across
+    /// multiple threads and processes (such as the main Keystore2 daemon, background GC threads,
+    /// and worker threads/processes). Operations that modify SQLite global state (like `ATTACH DATABASE`
+    /// or `PRAGMA journal_mode = WAL`) acquire an exclusive lock on the database file. If another
+    /// connection is actively holding a lock or in the middle of a transaction, SQLite returns
+    /// `SQLITE_BUSY` or `SQLITE_LOCKED`.
+    ///
+    /// Retrying with fixed backoff allows concurrent initializers to wait for the active lock
+    /// holder to finish rather than crashing on startup.
+    fn execute_with_retry<F, T>(mut f: F) -> Result<T>
+    where
+        F: FnMut() -> Result<T, rusqlite::Error>,
+    {
+        let start = std::time::Instant::now();
+        loop {
+            match f() {
+                Ok(val) => break Ok(val),
+                Err(e) => {
+                    if start.elapsed() < Duration::from_secs(20)
+                        && matches!(
+                            e.sqlite_error_code(),
+                            Some(
+                                rusqlite::ErrorCode::DatabaseBusy
+                                    | rusqlite::ErrorCode::DatabaseLocked
+                            )
+                        )
+                    {
+                        std::thread::sleep(DB_BUSY_RETRY_INTERVAL);
+                        continue;
+                    } else {
+                        return Err(e.into());
+                    }
+                }
+            }
+        }
+    }
+
+    fn configure_journal_and_synchronous_mode(conn: &Connection) -> Result<()> {
+        // WAL mode requires writing to the shared memory (-shm) and write-ahead log (-wal)
+        // files during database connection startup (e.g. ATTACH). If the disk is completely
+        // full (including reserved blocks), this will fail and cause Keystore2 to crash.
+        //
+        // However, because Keystore2 is configured with the `reserved_disk` group in its init.rc
+        // file, it can utilize system reserved blocks. This ensures that under normal conditions
+        // where user storage is full but system reserved space is intact, Keystore2 will successfully
+        // open the database in WAL mode and avoid startup crash-loops.
+        let target_journal =
+            if keystore2_flags::wal_db_journalmode_v3() { "wal" } else { "delete" };
+
+        let current_mode: String = conn
+            .query_row("PRAGMA persistent.journal_mode;", params![], |row| row.get(0))
+            .unwrap_or_default();
+
+        let actual_mode = if current_mode.to_lowercase() != target_journal {
+            log::info!("Transitioning persistent db journal mode to {target_journal}");
+            let mode: String = Self::execute_with_retry(|| {
+                conn.query_row(
+                    &format!("PRAGMA persistent.journal_mode = {target_journal};"),
+                    params![],
+                    |row| row.get(0),
+                )
+            })
+            .context("Failed to set journal mode")?;
+            mode.to_lowercase()
+        } else {
+            current_mode.to_lowercase()
+        };
+
+        // Synchronous mode is connection-local and does not take a database file lock.
+        let synch_mode = if actual_mode == "wal" {
+            "NORMAL"
+        } else {
+            if target_journal == "wal" {
+                log::warn!(
+                    "Failed to transition to WAL mode (current: {}). Falling back to synchronous=EXTRA for safety.",
+                    actual_mode
+                );
+            }
+            "EXTRA"
+        };
+        conn.execute(&format!("PRAGMA persistent.synchronous = {synch_mode};"), params![])
+            .context("Failed to set synchronous mode")?;
+
+        Ok(())
+    }
+
     fn make_connection(persistent_file: &str) -> Result<Connection> {
         let conn =
             Connection::open_in_memory().context("Failed to initialize SQLite connection.")?;
 
-        loop {
-            if let Err(e) = conn
-                .execute("ATTACH DATABASE ? as persistent;", params![persistent_file])
-                .context("Failed to attach database persistent.")
-            {
-                if Self::is_locked_error(&e) {
-                    std::thread::sleep(DB_BUSY_RETRY_INTERVAL);
-                    continue;
-                } else {
-                    return Err(e);
-                }
-            }
-            break;
-        }
+        Self::execute_with_retry(|| {
+            conn.execute("ATTACH DATABASE ? as persistent;", params![persistent_file])
+        })
+        .context("Failed to attach database persistent.")?;
 
         // Drop the cache size from default (2M) to 0.5M
         conn.execute("PRAGMA persistent.cache_size = -500;", params![])
             .context("Failed to decrease cache size for persistent db")?;
 
-        log::info!("Setting synchronous=EXTRA");
-        conn.execute("PRAGMA persistent.synchronous = EXTRA;", params![])
-            .context("Failed to set synchronous mode to EXTRA")?;
+        Self::configure_journal_and_synchronous_mode(&conn)?;
 
         Ok(conn)
     }
@@ -2483,14 +2563,22 @@ impl KeystoreDB {
     }
 
     fn delete_received_grants(tx: &Transaction, user: AndroidUserId) -> Result<bool> {
-        let updated = tx
-            .execute(
+        let updated = if keystore2_flags::sqlite_query_optimizations() {
+            let min_grantee = user.0 as i64 * AID_USER_OFFSET as i64;
+            let max_grantee = (user.0 as i64 + 1) * AID_USER_OFFSET as i64;
+            tx.execute(
+                "DELETE FROM persistent.grant WHERE grantee >= ? AND grantee < ?;",
+                params![min_grantee, max_grantee],
+            )
+        } else {
+            tx.execute(
                 &format!("DELETE FROM persistent.grant WHERE cast ( (grantee/{AID_USER_OFFSET}) as int) = ?;"),
                 params![user.0],
             )
-            .context(format!(
-                "Trying to delete grants received by {user:?} from other apps.",
-            ))?;
+        }
+        .context(format!(
+            "Trying to delete grants received by {user:?} from other apps.",
+        ))?;
         Ok(updated != 0)
     }
 
@@ -2653,8 +2741,24 @@ impl KeystoreDB {
                 "In unbind_keys_for_user. Failed to delete received grants for {user:?}",
             ))?;
 
-            let mut stmt = tx
-                .prepare(&format!(
+            let min_namespace = user.0 as i64 * AID_USER_OFFSET as i64;
+            let max_namespace = (user.0 as i64 + 1) * AID_USER_OFFSET as i64;
+
+            let query = if keystore2_flags::sqlite_query_optimizations() {
+                "SELECT id from persistent.keyentry
+                 WHERE (
+                     key_type = ?
+                     AND domain = ?
+                     AND namespace >= ? AND namespace < ?
+                     AND state = ?
+                 ) OR (
+                     key_type = ?
+                     AND namespace = ?
+                     AND state = ?
+                 );"
+                .to_string()
+            } else {
+                format!(
                     "SELECT id from persistent.keyentry
                      WHERE (
                          key_type = ?
@@ -2665,15 +2769,30 @@ impl KeystoreDB {
                          key_type = ?
                          AND namespace = ?
                          AND state = ?
-                     );",
-                ))
-                .context(concat!(
-                    "In unbind_keys_for_user. ",
-                    "Failed to prepare the query to find the keys created by apps."
-                ))?;
+                     );"
+                )
+            };
 
-            let mut rows = stmt
-                .query(params![
+            let mut stmt = tx.prepare(&query).context(concat!(
+                "In unbind_keys_for_user. ",
+                "Failed to prepare the query to find the keys created by apps."
+            ))?;
+
+            let mut rows = if keystore2_flags::sqlite_query_optimizations() {
+                stmt.query(params![
+                    // WHERE client key:
+                    KeyType::Client,
+                    Domain::APP.0 as u32,
+                    min_namespace,
+                    max_namespace,
+                    KeyLifeCycle::Live,
+                    // OR super key:
+                    KeyType::Super,
+                    user.0,
+                    KeyLifeCycle::Live
+                ])
+            } else {
+                stmt.query(params![
                     // WHERE client key:
                     KeyType::Client,
                     Domain::APP.0 as u32,
@@ -2684,7 +2803,8 @@ impl KeystoreDB {
                     user.0,
                     KeyLifeCycle::Live
                 ])
-                .context(ks_err!("Failed to query the keys created by apps."))?;
+            }
+            .context(ks_err!("Failed to query the keys created by apps."))?;
 
             let mut key_ids: Vec<i64> = Vec::new();
             db_utils::with_rows_extract_all(&mut rows, |row| {
@@ -2717,55 +2837,118 @@ impl KeystoreDB {
     pub fn unbind_auth_bound_keys_for_user(&mut self, user: AndroidUserId) -> Result<()> {
         let _wp = wd::watch("KeystoreDB::unbind_auth_bound_keys_for_user");
 
-        self.with_transaction(Immediate("TX_unbind_auth_bound_keys_for_user"), |tx| {
-            let mut stmt = tx
-                .prepare(&format!(
-                    "SELECT id from persistent.keyentry
-                     WHERE key_type = ?
-                     AND domain = ?
-                     AND cast ( (namespace/{AID_USER_OFFSET}) as int) = ?
-                     AND state = ?;",
-                ))
-                .context(concat!(
-                    "In unbind_auth_bound_keys_for_user. ",
-                    "Failed to prepare the query to find the keys created by apps."
-                ))?;
+        if keystore2_flags::sqlite_query_optimizations() {
+            let min_namespace = user.0 as i64 * AID_USER_OFFSET as i64;
+            let max_namespace = (user.0 as i64 + 1) * AID_USER_OFFSET as i64;
 
-            let mut rows = stmt
-                .query(params![KeyType::Client, Domain::APP.0 as u32, user.0, KeyLifeCycle::Live,])
-                .context(ks_err!("Failed to query the keys created by apps."))?;
+            self.with_transaction(Immediate("TX_unbind_auth_bound_keys_for_user"), |tx| {
+                // To identify auth-bound keys, filter by the presence of UserSecureID in SQLite.
+                // The absence of NoAuthRequired could also be used, but UserSecureID is what Keystore
+                // treats as authoritative when actually enforcing the key parameters.
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT DISTINCT k.id from persistent.keyentry k
+                         JOIN persistent.keyparameter p ON k.id = p.keyentryid
+                         WHERE k.key_type = ?
+                           AND k.domain = ?
+                           AND k.namespace >= ? AND k.namespace < ?
+                           AND k.state = ?
+                           AND p.tag = ?;",
+                    )
+                    .context(concat!(
+                        "In unbind_auth_bound_keys_for_user. ",
+                        "Failed to prepare the query to find the keys created by apps."
+                    ))?;
 
-            let mut key_ids: Vec<i64> = Vec::new();
-            db_utils::with_rows_extract_all(&mut rows, |row| {
-                key_ids
-                    .push(row.get(0).context("Failed to read key id of a key created by an app.")?);
-                Ok(())
-            })
-            .context(ks_err!())?;
+                let mut rows = stmt
+                    .query(params![
+                        KeyType::Client,
+                        Domain::APP.0 as u32,
+                        min_namespace,
+                        max_namespace,
+                        KeyLifeCycle::Live,
+                        Tag::USER_SECURE_ID.0,
+                    ])
+                    .context(ks_err!("Failed to query the keys created by apps."))?;
 
-            let mut notify_gc = false;
-            let mut num_unbound = 0;
-            for key_id in key_ids {
-                // Load the key parameters and filter out non-auth-bound keys.  To identify
-                // auth-bound keys, use the presence of UserSecureID.  The absence of NoAuthRequired
-                // could also be used, but UserSecureID is what Keystore treats as authoritative
-                // when actually enforcing the key parameters (it might not matter, though).
-                let params = Self::load_key_parameters(key_id, tx)
-                    .context("Failed to load key parameters.")?;
-                let is_auth_bound_key = params.iter().any(|kp| {
-                    matches!(kp.key_parameter_value(), KeyParameterValue::UserSecureID(_))
-                });
-                if is_auth_bound_key {
+                let mut key_ids: Vec<i64> = Vec::new();
+                db_utils::with_rows_extract_all(&mut rows, |row| {
+                    key_ids.push(
+                        row.get(0).context("Failed to read key id of a key created by an app.")?,
+                    );
+                    Ok(())
+                })
+                .context(ks_err!())?;
+
+                let mut notify_gc = false;
+                let mut num_unbound = 0;
+                for key_id in key_ids {
                     notify_gc = Self::remove_key_rows(tx, key_id)
                         .context("In unbind_auth_bound_keys_for_user.")?
                         || notify_gc;
                     num_unbound += 1;
                 }
-            }
-            info!("Deleting {num_unbound} auth-bound keys for {user:?}");
-            Ok(()).do_gc(notify_gc)
-        })
-        .context(ks_err!())
+                info!("Deleting {num_unbound} auth-bound keys for {user:?}");
+                Ok(()).do_gc(notify_gc)
+            })
+            .context(ks_err!())
+        } else {
+            self.with_transaction(Immediate("TX_unbind_auth_bound_keys_for_user"), |tx| {
+                let mut stmt = tx
+                    .prepare(&format!(
+                        "SELECT id from persistent.keyentry
+                         WHERE key_type = ?
+                         AND domain = ?
+                         AND cast ( (namespace/{AID_USER_OFFSET}) as int) = ?
+                         AND state = ?;",
+                    ))
+                    .context(concat!(
+                        "In unbind_auth_bound_keys_for_user. ",
+                        "Failed to prepare the query to find the keys created by apps."
+                    ))?;
+
+                let mut rows = stmt
+                    .query(params![
+                        KeyType::Client,
+                        Domain::APP.0 as u32,
+                        user.0,
+                        KeyLifeCycle::Live,
+                    ])
+                    .context(ks_err!("Failed to query the keys created by apps."))?;
+
+                let mut key_ids: Vec<i64> = Vec::new();
+                db_utils::with_rows_extract_all(&mut rows, |row| {
+                    key_ids.push(
+                        row.get(0).context("Failed to read key id of a key created by an app.")?,
+                    );
+                    Ok(())
+                })
+                .context(ks_err!())?;
+
+                let mut notify_gc = false;
+                let mut num_unbound = 0;
+                for key_id in key_ids {
+                    // Load the key parameters and filter out non-auth-bound keys.  To identify
+                    // auth-bound keys, use the presence of UserSecureID.  The absence of NoAuthRequired
+                    // could also be used, but UserSecureID is what Keystore treats as authoritative
+                    // when actually enforcing the key parameters (it might not matter, though).
+                    let params = Self::load_key_parameters(key_id, tx)
+                        .context("Failed to load key parameters.")?;
+                    let is_auth_bound_key = params.iter().any(|kp| {
+                        matches!(kp.key_parameter_value(), KeyParameterValue::UserSecureID(_))
+                    });
+                    if is_auth_bound_key {
+                        notify_gc = Self::remove_key_rows(tx, key_id)
+                            .context("In unbind_auth_bound_keys_for_user.")?
+                            || notify_gc;
+                        num_unbound += 1;
+                    }
+                }
+                info!("Deleting {num_unbound} auth-bound keys for {user:?}");
+                Ok(()).do_gc(notify_gc)
+            })
+            .context(ks_err!())
+        }
     }
 
     fn load_key_components(
@@ -3064,62 +3247,117 @@ impl KeystoreDB {
     ) -> Result<Vec<AppUid>> {
         let _wp = wd::watch("KeystoreDB::get_app_uids_affected_by_sid");
 
-        let ids = self.with_transaction(Immediate("TX_get_app_uids_affected_by_sid"), |tx| {
-            let mut stmt = tx
-                .prepare(&format!(
-                    "SELECT id, namespace from persistent.keyentry
-                     WHERE key_type = ?
-                     AND domain = ?
-                     AND cast ( (namespace/{AID_USER_OFFSET}) as int) = ?
-                     AND state = ?;",
-                ))
-                .context(concat!(
-                    "In get_app_uids_affected_by_sid, ",
-                    "failed to prepare the query to find the keys created by apps."
-                ))?;
+        if keystore2_flags::sqlite_query_optimizations() {
+            let min_namespace = user.0 as i64 * AID_USER_OFFSET as i64;
+            let max_namespace = (user.0 as i64 + 1) * AID_USER_OFFSET as i64;
 
-            let mut rows = stmt
-                .query(params![KeyType::Client, Domain::APP.0 as u32, user.0, KeyLifeCycle::Live,])
-                .context(ks_err!("Failed to query the keys created by apps."))?;
+            self.with_transaction(Immediate("TX_get_app_uids_affected_by_sid"), |tx| {
+                // Find all application UIDs with live client keys bound to the specified secure user ID (sid)
+                // directly in SQLite via a single SQL JOIN.
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT DISTINCT k.namespace from persistent.keyentry k
+                         JOIN persistent.keyparameter p ON k.id = p.keyentryid
+                         WHERE k.key_type = ?
+                           AND k.domain = ?
+                           AND k.namespace >= ? AND k.namespace < ?
+                           AND k.state = ?
+                           AND p.tag = ?
+                           AND p.data = ?;",
+                    )
+                    .context(concat!(
+                        "In get_app_uids_affected_by_sid, ",
+                        "failed to prepare the query to find app uids affected by sid."
+                    ))?;
 
-            let mut key_ids_and_app_uids: HashMap<i64, AppUid> = Default::default();
-            db_utils::with_rows_extract_all(&mut rows, |row| {
-                key_ids_and_app_uids.insert(
-                    row.get(0).context("Failed to read key id of a key created by an app.")?,
-                    AppUid(row.get(1).context("Failed to read the app uid")?),
-                );
-                Ok(())
-            })?;
-            Ok(key_ids_and_app_uids).no_gc()
-        })?;
-        let mut app_uids_affected_by_sid: HashSet<AppUid> = Default::default();
-        for (key_id, app_uid) in ids {
-            // Read the key parameters for each key in its own transaction. It is OK to ignore
-            // an error to get the properties of a particular key since it might have been deleted
-            // under our feet after the previous transaction concluded. If the key was deleted
-            // then it is no longer applicable if it was auth-bound or not.
-            if let Ok(is_key_bound_to_sid) =
-                self.with_transaction(Immediate("TX_get_app_uids_affects_by_sid 2"), |tx| {
-                    let params = Self::load_key_parameters(key_id, tx)
-                        .context("Failed to load key parameters.")?;
-                    // Check if the key is bound to this secure user ID.
-                    let is_key_bound_to_sid = params.iter().any(|kp| {
-                        matches!(
-                            kp.key_parameter_value(),
-                            KeyParameterValue::UserSecureID(s) if *s == sid.0
-                        )
-                    });
-                    Ok(is_key_bound_to_sid).no_gc()
-                })
-            {
-                if is_key_bound_to_sid {
-                    app_uids_affected_by_sid.insert(app_uid);
+                let mut rows = stmt
+                    .query(params![
+                        KeyType::Client,
+                        Domain::APP.0 as u32,
+                        min_namespace,
+                        max_namespace,
+                        KeyLifeCycle::Live,
+                        Tag::USER_SECURE_ID.0,
+                        sid.0,
+                    ])
+                    .context(ks_err!("Failed to query app uids affected by sid."))?;
+
+                let mut app_uids_vec: Vec<AppUid> = Vec::new();
+                db_utils::with_rows_extract_all(&mut rows, |row| {
+                    app_uids_vec.push(AppUid(
+                        row.get(0).context("Failed to read namespace from keyentry.")?,
+                    ));
+                    Ok(())
+                })?;
+
+                Ok(app_uids_vec).no_gc()
+            })
+            .context(ks_err!())
+        } else {
+            let ids =
+                self.with_transaction(Immediate("TX_get_app_uids_affected_by_sid"), |tx| {
+                    let mut stmt = tx
+                        .prepare(&format!(
+                            "SELECT id, namespace from persistent.keyentry
+                         WHERE key_type = ?
+                         AND domain = ?
+                         AND cast ( (namespace/{AID_USER_OFFSET}) as int) = ?
+                         AND state = ?;",
+                        ))
+                        .context(concat!(
+                            "In get_app_uids_affected_by_sid, ",
+                            "failed to prepare the query to find the keys created by apps."
+                        ))?;
+
+                    let mut rows = stmt
+                        .query(params![
+                            KeyType::Client,
+                            Domain::APP.0 as u32,
+                            user.0,
+                            KeyLifeCycle::Live,
+                        ])
+                        .context(ks_err!("Failed to query the keys created by apps."))?;
+
+                    let mut key_ids_and_app_uids: HashMap<i64, AppUid> = Default::default();
+                    db_utils::with_rows_extract_all(&mut rows, |row| {
+                        key_ids_and_app_uids.insert(
+                            row.get(0)
+                                .context("Failed to read key id of a key created by an app.")?,
+                            AppUid(row.get(1).context("Failed to read the app uid")?),
+                        );
+                        Ok(())
+                    })?;
+                    Ok(key_ids_and_app_uids).no_gc()
+                })?;
+            let mut app_uids_affected_by_sid: HashSet<AppUid> = Default::default();
+            for (key_id, app_uid) in ids {
+                // Read the key parameters for each key in its own transaction. It is OK to ignore
+                // an error to get the properties of a particular key since it might have been deleted
+                // under our feet after the previous transaction concluded. If the key was deleted
+                // then it is no longer applicable if it was auth-bound or not.
+                if let Ok(is_key_bound_to_sid) =
+                    self.with_transaction(Immediate("TX_get_app_uids_affects_by_sid 2"), |tx| {
+                        let params = Self::load_key_parameters(key_id, tx)
+                            .context("Failed to load key parameters.")?;
+                        // Check if the key is bound to this secure user ID.
+                        let is_key_bound_to_sid = params.iter().any(|kp| {
+                            matches!(
+                                kp.key_parameter_value(),
+                                KeyParameterValue::UserSecureID(s) if *s == sid.0
+                            )
+                        });
+                        Ok(is_key_bound_to_sid).no_gc()
+                    })
+                {
+                    if is_key_bound_to_sid {
+                        app_uids_affected_by_sid.insert(app_uid);
+                    }
                 }
             }
-        }
 
-        let app_uids_vec: Vec<AppUid> = app_uids_affected_by_sid.into_iter().collect();
-        Ok(app_uids_vec)
+            let app_uids_vec: Vec<AppUid> = app_uids_affected_by_sid.into_iter().collect();
+            Ok(app_uids_vec)
+        }
     }
 
     /// Retrieve a database PRAGMA config value.

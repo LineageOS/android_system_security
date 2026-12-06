@@ -57,7 +57,7 @@
 macro_rules! declare_req_rsp_enums {
     {
         $cenum:ident => ($reqenum:ident, $rspenum:ident) {
-            $( $cname:ident = $cvalue:expr => ($reqtyp:ty, $rsptyp:ty) , )*
+            $( $cname:ident = $cvalue:expr_2021 => ($reqtyp:ty, $rsptyp:ty) , )*
         }
     } => {
         /// Message codes

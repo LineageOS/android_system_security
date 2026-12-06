@@ -27,7 +27,7 @@ use keystore2_test_utils::{authorizations, key_generations, key_generations::Err
 
 /// This macro is used for generating device unique attested EC key with device id attestation.
 macro_rules! test_ec_key_device_unique_attestation_id {
-    ( $test_name:ident, $tag:expr, $prop_name:expr ) => {
+    ( $test_name:ident, $tag:expr_2021, $prop_name:expr_2021 ) => {
         #[test]
         fn $test_name() {
             generate_ec_key_device_unique_attested_with_id_attest($tag, $prop_name);
@@ -37,7 +37,7 @@ macro_rules! test_ec_key_device_unique_attestation_id {
 
 /// This macro is used for generating device unique attested RSA key with device id attestation.
 macro_rules! test_rsa_key_device_unique_attestation_id {
-    ( $test_name:ident, $tag:expr, $prop_name:expr ) => {
+    ( $test_name:ident, $tag:expr_2021, $prop_name:expr_2021 ) => {
         #[test]
         fn $test_name() {
             generate_rsa_key_device_unique_attested_with_id_attest($tag, $prop_name);

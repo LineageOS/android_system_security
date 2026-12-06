@@ -179,7 +179,7 @@ impl KeyMintDevice {
         key_type: KeyType,
         params: &[KeyParameter],
         validate_characteristics: F,
-    ) -> Result<(KeyIdGuard, KeyBlob)>
+    ) -> Result<(KeyIdGuard, KeyBlob<'_>)>
     where
         F: FnOnce(&[KeyCharacteristics]) -> bool,
     {

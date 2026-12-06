@@ -1024,7 +1024,7 @@ fn test_supplementary_attestation_info() {
     assert!(result.is_err());
     assert_eq!(result.unwrap_err(), Error::Rc(ResponseCode::INVALID_ARGUMENT));
 
-    if sl.get_keymint_version() < 400 {
+    if sl.get_keymint_version() < 4 {
         // Module hash will only be populated in KeyMint if the underlying device is KeyMint V4+.
         return;
     }

@@ -399,7 +399,7 @@ pub fn map_ks_error<T>(r: BinderResult<T>) -> Result<T, Error> {
 /// Check for a specific KeyMint error.
 #[macro_export]
 macro_rules! expect_km_error {
-    { $result:expr, $want:expr } => {
+    { $result:expr_2021, $want:expr_2021 } => {
         match $result {
             Ok(_) => return Err(format!(
                 "{}:{}: Expected KeyMint error {:?}, found success",
@@ -482,6 +482,11 @@ pub fn is_rkp_only_unknown_on_gsi(sec_level: SecurityLevel) -> bool {
             && get_vsr_api_level() < GSI_RKP_PROP_REQUIRED_VENDOR_API_LEVEL
             && get_system_prop(STRONGBOX_KEYMINT_RKP_ONLY).is_empty()
     }
+}
+
+/// Indicate whether a set of key generation parameters includes a challenge.
+pub fn includes_challenge(gen_params: &[KeyParameter]) -> bool {
+    gen_params.iter().any(|kp| kp.tag == Tag::ATTESTATION_CHALLENGE)
 }
 
 /// Verify that given key param is listed in given authorizations list.
@@ -723,19 +728,38 @@ pub fn generate_ec_key(
         .ec_curve(ec_curve);
     let descriptor = KeyDescriptor { domain, nspace, alias, blob: None };
     generate_asymmetric_key(sl, &descriptor, &gen_params)
+        .transpose()
+        .expect("unattested generation should succeed")
 }
 
 fn generate_asymmetric_key(
     sl: &SecLevel,
     descriptor: &KeyDescriptor,
     gen_params: &[KeyParameter],
-) -> binder::Result<KeyMetadata> {
-    let key_metadata = sl.binder.generateKey(descriptor, None, gen_params, 0, b"entropy")?;
+) -> binder::Result<Option<KeyMetadata>> {
+    let key_metadata = match sl.binder.generateKey(descriptor, None, gen_params, 0, b"entropy") {
+        Ok(metadata) => metadata,
+        Err(e) => {
+            if includes_challenge(gen_params)
+                && is_rkp_only_unknown_on_gsi(sl.level)
+                && e.service_specific_error() == ErrorCode::ATTESTATION_KEYS_NOT_PROVISIONED.0
+            {
+                // GSI replaces the values for remote_prov_prop properties (since they’re
+                // system_internal_prop properties), so on GSI the properties are not
+                // reliable indicators of whether StrongBox/TEE are RKP-only or not.
+                // Test can be skipped if it generates a key with attestation but doesn't provide
+                // an ATTEST_KEY and rkp-only property is undetermined.
+                return Ok(None);
+            } else {
+                return Err(e);
+            }
+        }
+    };
 
     // Must have a public key.
     assert!(key_metadata.certificate.is_some());
 
-    if gen_params.iter().any(|kp| matches!(kp.tag, Tag::ATTESTATION_CHALLENGE)) {
+    if includes_challenge(gen_params) {
         // Should have an attestation record.
         assert!(key_metadata.certificateChain.is_some());
     } else {
@@ -749,7 +773,7 @@ fn generate_asymmetric_key(
         assert!(key_metadata.key.blob.is_none());
     }
     check_key_authorizations(sl, &key_metadata.authorizations, gen_params, KeyOrigin::GENERATED);
-    Ok(key_metadata)
+    Ok(Some(key_metadata))
 }
 
 /// Generate ML-DSA signing key.
@@ -769,6 +793,8 @@ pub fn generate_mldsa_key(
         .mldsa_variant(variant);
     let descriptor = KeyDescriptor { domain, nspace, alias, blob: None };
     generate_asymmetric_key(sl, &descriptor, &gen_params)
+        .transpose()
+        .expect("unattested generation should succeed")
 }
 
 /// Generate attested ML-DSA signing key.
@@ -778,7 +804,7 @@ pub fn generate_attested_mldsa_key(
     nspace: i64,
     alias: Option<String>,
     variant: MlDsaVariant,
-) -> binder::Result<KeyMetadata> {
+) -> binder::Result<Option<KeyMetadata>> {
     let gen_params = AuthSetBuilder::new()
         .no_auth_required()
         .algorithm(Algorithm::ML_DSA)
@@ -830,7 +856,8 @@ pub fn generate_rsa_key(
         match sl.binder.generateKey(&descriptor, attest_key, &gen_params, 0, b"entropy") {
             Ok(metadata) => metadata,
             Err(e) => {
-                return if is_rkp_only_unknown_on_gsi(sl.level)
+                if includes_challenge(&gen_params)
+                    && is_rkp_only_unknown_on_gsi(sl.level)
                     && e.service_specific_error() == ErrorCode::ATTESTATION_KEYS_NOT_PROVISIONED.0
                 {
                     // GSI replaces the values for remote_prov_prop properties (since they’re
@@ -838,10 +865,10 @@ pub fn generate_rsa_key(
                     // reliable indicators of whether StrongBox/TEE are RKP-only or not.
                     // Test can be skipped if it generates a key with attestation but doesn't provide
                     // an ATTEST_KEY and rkp-only property is undetermined.
-                    Ok(None)
+                    return Ok(None);
                 } else {
-                    Err(e)
-                };
+                    return Err(e);
+                }
             }
         };
 
@@ -1029,7 +1056,8 @@ pub fn generate_ec_attestation_key(
     ) {
         Ok(metadata) => metadata,
         Err(e) => {
-            return if is_rkp_only_unknown_on_gsi(sl.level)
+            if includes_challenge(&gen_params)
+                && is_rkp_only_unknown_on_gsi(sl.level)
                 && e.service_specific_error() == ErrorCode::ATTESTATION_KEYS_NOT_PROVISIONED.0
             {
                 // GSI replaces the values for remote_prov_prop properties (since they’re
@@ -1037,9 +1065,9 @@ pub fn generate_ec_attestation_key(
                 // reliable indicators of whether StrongBox/TEE are RKP-only or not.
                 // Test can be skipped if it generates a key with attestation but doesn't provide
                 // an ATTEST_KEY and rkp-only property is undetermined.
-                Ok(None)
+                return Ok(None);
             } else {
-                Err(e)
+                return Err(e);
             };
         }
     };
@@ -1640,7 +1668,8 @@ pub fn generate_key(
     ) {
         Ok(metadata) => metadata,
         Err(e) => {
-            return if is_rkp_only_unknown_on_gsi(sl.level)
+            if includes_challenge(gen_params)
+                && is_rkp_only_unknown_on_gsi(sl.level)
                 && e.service_specific_error() == ErrorCode::ATTESTATION_KEYS_NOT_PROVISIONED.0
             {
                 // GSI replaces the values for remote_prov_prop properties (since they’re
@@ -1648,10 +1677,10 @@ pub fn generate_key(
                 // reliable indicators of whether StrongBox/TEE are RKP-only or not.
                 // Test can be skipped if it generates a key with attestation but doesn't provide
                 // an ATTEST_KEY and rkp-only property is undetermined.
-                Ok(None)
+                return Ok(None);
             } else {
-                Err(e)
-            };
+                return Err(e);
+            }
         }
     };
 
@@ -1663,7 +1692,9 @@ pub fn generate_key(
         )
     }) {
         assert!(key_metadata.certificate.is_some());
-        if gen_params.iter().any(|kp| kp.tag == Tag::ATTESTATION_CHALLENGE) {
+        if let Some(challenge_param) =
+            gen_params.iter().find(|kp| kp.tag == Tag::ATTESTATION_CHALLENGE)
+        {
             assert!(key_metadata.certificateChain.is_some());
             let mut cert_chain: Vec<u8> = Vec::new();
             cert_chain.extend(key_metadata.certificate.as_ref().unwrap());
@@ -1672,11 +1703,7 @@ pub fn generate_key(
                 !(gen_params.iter().any(|kp| kp.tag == Tag::DEVICE_UNIQUE_ATTESTATION));
             validate_certchain_with_strict_issuer_check(&cert_chain, strict_issuer_check)
                 .expect("Error while validating cert chain");
-        }
 
-        if let Some(challenge_param) =
-            gen_params.iter().find(|kp| kp.tag == Tag::ATTESTATION_CHALLENGE)
-        {
             if let KeyParameterValue::Blob(val) = &challenge_param.value {
                 let att_challenge = get_value_from_attest_record(
                     key_metadata.certificate.as_ref().unwrap(),

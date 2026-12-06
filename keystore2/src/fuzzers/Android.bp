@@ -60,8 +60,7 @@ rust_fuzz {
         fuzz_on_haiku_device: true,
         fuzz_on_haiku_host: false,
         cc: [
-            "smoreland@google.com",
-            "waghpawan@google.com",
+            "devinmoore@google.com",
         ],
         // Adds bugs to hotlist "AIDL fuzzers bugs" on buganizer
         hotlists: ["4637097"],

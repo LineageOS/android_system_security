@@ -154,40 +154,43 @@ impl LegacyImporter {
                     // READY.
                     let mut initializer = self.initializer.lock().unwrap();
 
-                    if let Some(initializer) = initializer.take() {
-                        let (db, sec_level_to_km_uuid, legacy_loader) = (initializer)();
+                    match initializer.take() {
+                        Some(initializer) => {
+                            let (db, sec_level_to_km_uuid, legacy_loader) = (initializer)();
 
-                        if legacy_loader.is_empty().context(
-                            "In check_state: Trying to check if the legacy database is empty.",
-                        )? {
-                            self.state.store(Self::STATE_EMPTY, Ordering::Relaxed);
-                            return Ok(Self::STATE_EMPTY);
-                        }
+                            if legacy_loader.is_empty().context(
+                                "In check_state: Trying to check if the legacy database is empty.",
+                            )? {
+                                self.state.store(Self::STATE_EMPTY, Ordering::Relaxed);
+                                return Ok(Self::STATE_EMPTY);
+                            }
 
-                        self.async_task.queue_hi(move |shelf| {
-                            shelf.get_or_put_with(|| LegacyImporterState {
-                                recently_imported: Default::default(),
-                                recently_imported_super_key: Default::default(),
-                                legacy_loader,
-                                sec_level_to_km_uuid,
-                                db,
+                            self.async_task.queue_hi(move |shelf| {
+                                shelf.get_or_put_with(|| LegacyImporterState {
+                                    recently_imported: Default::default(),
+                                    recently_imported_super_key: Default::default(),
+                                    legacy_loader,
+                                    sec_level_to_km_uuid,
+                                    db,
+                                });
                             });
-                        });
 
-                        // It is safe to set this here even though the async task may not yet have
-                        // run because any thread observing this will not be able to schedule a
-                        // task that can run before the initialization.
-                        // Also we can only transition out of this state while having the
-                        // initializer lock and having found an initializer.
-                        self.state.store(Self::STATE_READY, Ordering::Relaxed);
-                        return Ok(Self::STATE_READY);
-                    } else {
-                        // There is a chance that we just lost the race from state.load() to
-                        // grabbing the initializer mutex. If that is the case the state must
-                        // be EMPTY or READY after coming out of the lock. So we can give it
-                        // one more try.
-                        first_try = false;
-                        continue;
+                            // It is safe to set this here even though the async task may not yet have
+                            // run because any thread observing this will not be able to schedule a
+                            // task that can run before the initialization.
+                            // Also we can only transition out of this state while having the
+                            // initializer lock and having found an initializer.
+                            self.state.store(Self::STATE_READY, Ordering::Relaxed);
+                            return Ok(Self::STATE_READY);
+                        }
+                        _ => {
+                            // There is a chance that we just lost the race from state.load() to
+                            // grabbing the initializer mutex. If that is the case the state must
+                            // be EMPTY or READY after coming out of the lock. So we can give it
+                            // one more try.
+                            first_try = false;
+                            continue;
+                        }
                     }
                 }
                 (Self::STATE_UNINITIALIZED, false) => {
@@ -716,29 +719,31 @@ impl LegacyImporterState {
             return Ok(());
         }
 
-        if let Some(super_key) = self
+        match self
             .legacy_loader
             .load_super_key(user, pw)
             .context(ks_err!("Trying to load legacy super key for {user:?}"))?
         {
-            let (blob, blob_metadata) =
-                crate::super_key::SuperKeyManager::encrypt_with_password(&super_key, pw)
-                    .context(ks_err!("Trying to encrypt super key."))?;
+            Some(super_key) => {
+                let (blob, blob_metadata) =
+                    crate::super_key::SuperKeyManager::encrypt_with_password(&super_key, pw)
+                        .context(ks_err!("Trying to encrypt super key."))?;
 
-            self.db
-                .store_super_key(
-                    user,
-                    &CREDENTIAL_ENCRYPTED_SUPER_KEY,
-                    &blob,
-                    &blob_metadata,
-                    &KeyMetaData::new(),
-                )
-                .context(ks_err!("Trying to insert legacy super_key into the database."))?;
-            self.legacy_loader.remove_super_key(user);
-            self.recently_imported_super_key.insert(user);
-            Ok(())
-        } else {
-            Err(Error::Rc(ResponseCode::KEY_NOT_FOUND)).context(ks_err!("No key found do import."))
+                self.db
+                    .store_super_key(
+                        user,
+                        &CREDENTIAL_ENCRYPTED_SUPER_KEY,
+                        &blob,
+                        &blob_metadata,
+                        &KeyMetaData::new(),
+                    )
+                    .context(ks_err!("Trying to insert legacy super_key into the database."))?;
+                self.legacy_loader.remove_super_key(user);
+                self.recently_imported_super_key.insert(user);
+                Ok(())
+            }
+            _ => Err(Error::Rc(ResponseCode::KEY_NOT_FOUND))
+                .context(ks_err!("No key found do import.")),
         }
     }
 
@@ -816,22 +821,24 @@ impl LegacyImporterState {
                 {
                     Some((is_strongbox, BlobValue::Encrypted { iv, tag, data })) => {
                         let mut blob_metadata = BlobMetaData::new();
-                        if let (Ok(km_uuid), Some(super_key_id)) =
-                            (self.get_km_uuid(is_strongbox), super_key_id)
-                        {
-                            blob_metadata.add(BlobMetaEntry::KmUuid(km_uuid));
-                            blob_metadata.add(BlobMetaEntry::Iv(iv.to_vec()));
-                            blob_metadata.add(BlobMetaEntry::AeadTag(tag.to_vec()));
-                            blob_metadata
-                                .add(BlobMetaEntry::EncryptedBy(EncryptedBy::KeyId(super_key_id)));
-                            Some((LegacyBlob::Vec(data), blob_metadata))
-                        } else {
-                            // Oh well - we tried our best, but if we cannot determine which
-                            // KeyMint instance we have to send this blob to, we cannot
-                            // do more than delete the key from the file system.
-                            // And if we don't know which key wraps this key we cannot
-                            // unwrap it for KeyMint either.
-                            None
+                        match (self.get_km_uuid(is_strongbox), super_key_id) {
+                            (Ok(km_uuid), Some(super_key_id)) => {
+                                blob_metadata.add(BlobMetaEntry::KmUuid(km_uuid));
+                                blob_metadata.add(BlobMetaEntry::Iv(iv.to_vec()));
+                                blob_metadata.add(BlobMetaEntry::AeadTag(tag.to_vec()));
+                                blob_metadata.add(BlobMetaEntry::EncryptedBy(EncryptedBy::KeyId(
+                                    super_key_id,
+                                )));
+                                Some((LegacyBlob::Vec(data), blob_metadata))
+                            }
+                            _ => {
+                                // Oh well - we tried our best, but if we cannot determine which
+                                // KeyMint instance we have to send this blob to, we cannot
+                                // do more than delete the key from the file system.
+                                // And if we don't know which key wraps this key we cannot
+                                // unwrap it for KeyMint either.
+                                None
+                            }
                         }
                     }
                     Some((_, BlobValue::Decrypted(data))) => {

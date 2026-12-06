@@ -84,7 +84,7 @@ pub fn test_getcon() -> Result<Context> {
 //
 // TODO b/164121720 Replace this macro with a function when `track_caller` is available.
 macro_rules! assert_perm_failed {
-    ($test_function:expr) => {
+    ($test_function:expr_2021) => {
         let result = $test_function;
         assert!(result.is_err(), "Permission check should have failed.");
         assert_eq!(

@@ -26,6 +26,7 @@ rust_defaults {
         "libanyhow",
         "libbssl_sys",
         "libclap",
+        "libcommand_fds",
         "libhex",
         "liblogger",
         "liblog_rust",
@@ -66,7 +67,7 @@ rust_binary {
         "liblogger",
         "liblog_rust",
         "libnix",
-    ]
+    ],
 }
 
 rust_test {

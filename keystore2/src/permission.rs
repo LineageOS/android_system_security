@@ -248,7 +248,7 @@ impl KeyPermSet {
 #[macro_export]
 macro_rules! key_perm_set {
     () => { KeyPermSet(0) };
-    ($head:expr $(, $tail:expr)* $(,)?) => {
+    ($head:expr_2021 $(, $tail:expr_2021)* $(,)?) => {
         KeyPermSet($head as i32 $(| $tail as i32)*)
     };
 }

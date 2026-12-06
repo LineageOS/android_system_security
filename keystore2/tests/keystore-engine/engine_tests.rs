@@ -37,7 +37,7 @@ use keystore2_test_utils::{
 use openssl::x509::X509;
 use rustutils::android::users::AID_USER_OFFSET;
 
-extern "C" {
+unsafe extern "C" {
     // In ffi_engine.{cpp,hpp}
     pub fn performCryptoOpUsingKeystoreEngine(grant_id: i64) -> bool;
 }

@@ -205,18 +205,40 @@ void PBKDF2(uint8_t* key, size_t key_len, const char* pw, size_t pw_len, const u
 
 // New code.
 
-bool HKDFExtract(uint8_t* out_key, size_t* out_len, const uint8_t* secret, size_t secret_len,
-                 const uint8_t* salt, size_t salt_len) {
-    const EVP_MD* digest = EVP_sha256();
+namespace {
+
+bool HKDFExtract(uint8_t* out_key, size_t* out_len, const EVP_MD* digest, const uint8_t* secret,
+                 size_t secret_len, const uint8_t* salt, size_t salt_len) {
     auto result = HKDF_extract(out_key, out_len, digest, secret, secret_len, salt, salt_len);
     return result == 1;
 }
 
-bool HKDFExpand(uint8_t* out_key, size_t out_len, const uint8_t* prk, size_t prk_len,
-                const uint8_t* info, size_t info_len) {
-    const EVP_MD* digest = EVP_sha256();
+bool HKDFExpand(uint8_t* out_key, size_t out_len, const EVP_MD* digest, const uint8_t* prk,
+                size_t prk_len, const uint8_t* info, size_t info_len) {
     auto result = HKDF_expand(out_key, out_len, digest, prk, prk_len, info, info_len);
     return result == 1;
+}
+
+}  // namespace
+
+bool HKDFExtractSha256(uint8_t* out_key, size_t* out_len, const uint8_t* secret, size_t secret_len,
+                       const uint8_t* salt, size_t salt_len) {
+    return HKDFExtract(out_key, out_len, EVP_sha256(), secret, secret_len, salt, salt_len);
+}
+
+bool HKDFExtractSha512(uint8_t* out_key, size_t* out_len, const uint8_t* secret, size_t secret_len,
+                       const uint8_t* salt, size_t salt_len) {
+    return HKDFExtract(out_key, out_len, EVP_sha512(), secret, secret_len, salt, salt_len);
+}
+
+bool HKDFExpandSha256(uint8_t* out_key, size_t out_len, const uint8_t* prk, size_t prk_len,
+                      const uint8_t* info, size_t info_len) {
+    return HKDFExpand(out_key, out_len, EVP_sha256(), prk, prk_len, info, info_len);
+}
+
+bool HKDFExpandSha512(uint8_t* out_key, size_t out_len, const uint8_t* prk, size_t prk_len,
+                      const uint8_t* info, size_t info_len) {
+    return HKDFExpand(out_key, out_len, EVP_sha512(), prk, prk_len, info, info_len);
 }
 
 int ECDHComputeKey(void* out, size_t out_len, const EC_POINT* pub_key, const EC_KEY* priv_key) {

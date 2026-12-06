@@ -42,13 +42,21 @@ extern "C" {
   #include "openssl/digest.h"
   #include "openssl/ec_key.h"
 
-  bool HKDFExtract(uint8_t *out_key, size_t *out_len,
-                   const uint8_t *secret, size_t secret_len,
-                   const uint8_t *salt, size_t salt_len);
+  bool HKDFExtractSha256(uint8_t *out_key, size_t *out_len,
+                         const uint8_t *secret, size_t secret_len,
+                         const uint8_t *salt, size_t salt_len);
 
-  bool HKDFExpand(uint8_t *out_key, size_t out_len,
-                  const uint8_t *prk, size_t prk_len,
-                  const uint8_t *info, size_t info_len);
+  bool HKDFExtractSha512(uint8_t *out_key, size_t *out_len,
+                         const uint8_t *secret, size_t secret_len,
+                         const uint8_t *salt, size_t salt_len);
+
+  bool HKDFExpandSha256(uint8_t *out_key, size_t out_len,
+                        const uint8_t *prk, size_t prk_len,
+                        const uint8_t *info, size_t info_len);
+
+  bool HKDFExpandSha512(uint8_t *out_key, size_t out_len,
+                        const uint8_t *prk, size_t prk_len,
+                        const uint8_t *info, size_t info_len);
 
   int ECDHComputeKey(void *out, size_t out_len, const EC_POINT *pub_key, const EC_KEY *priv_key);
 

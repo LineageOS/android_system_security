@@ -15,8 +15,10 @@
  */
 
 #include <aidl/android/hardware/security/keymint/IRemotelyProvisionedComponent.h>
+#include <android-base/result.h>
 #include <android/binder_manager.h>
 #include <cppbor.h>
+#include <filesystem>
 #include <keymaster/cppcose/cppcose.h>
 
 #include <cstdint>
@@ -49,4 +51,13 @@ std::vector<uint8_t> generateChallenge();
 CborResult<cppbor::Array>
 getCsr(std::string_view componentName,
        aidl::android::hardware::security::keymint::IRemotelyProvisionedComponent* irpc,
-       bool selfTest, bool strict, bool allowDegenerate, bool requireUdsCerts);
+       bool selfTest, bool strict, bool allowDegenerate, bool requireUdsCerts,
+       const std::vector<std::vector<uint8_t>>& udsTrustAnchors = {});
+
+android::base::Result<std::vector<uint8_t>> ReadCertFile(const std::filesystem::path& filePath);
+
+android::base::Result<std::vector<std::vector<uint8_t>>>
+ReadCertsFromPath(const std::filesystem::path& path);
+
+android::base::Result<std::vector<std::vector<uint8_t>>>
+ReadUdsCertificates(const std::filesystem::path& path);

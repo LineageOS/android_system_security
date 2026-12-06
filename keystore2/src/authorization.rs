@@ -15,13 +15,13 @@
 //! This module implements IKeystoreAuthorization AIDL interface.
 
 use crate::async_task::AsyncTask;
-use crate::error::anyhow_error_to_cstring;
 use crate::error::Error as KeystoreError;
+use crate::error::anyhow_error_to_cstring;
 use crate::globals::{DB, ENFORCEMENTS, LEGACY_IMPORTER, SUPER_KEY};
 use crate::permission::KeystorePerm;
 use crate::super_key::WipeKeyOption;
 use crate::utils::{
-    check_keystore_permission, watchdog as wd, AndroidUserId, Challenge, SecureUserId,
+    AndroidUserId, Challenge, SecureUserId, check_keystore_permission, watchdog as wd,
 };
 use crate::{ks_err, log_client_err};
 use android_hardware_security_keymint::aidl::android::hardware::security::keymint::{
@@ -37,7 +37,7 @@ use android_security_authorization::binder::{
 };
 use android_system_keystore2::aidl::android::system::keystore2::ResponseCode::ResponseCode as KsResponseCode;
 use anyhow::{Context, Result};
-use keystore2_crypto::{zvec::ZVec, Password};
+use keystore2_crypto::{Password, zvec::ZVec};
 use keystore2_selinux as selinux;
 use log::{error, info};
 use std::sync::Arc;
@@ -98,12 +98,8 @@ pub fn into_logged_binder(e: anyhow::Error) -> BinderStatus {
 }
 
 /// This struct is defined to implement the `IKeystoreAuthorization` AIDL interface.
-pub enum AuthorizationManager {
-    /// Device lock notifications are handled synchronously.
-    Synchronous,
-    /// Device lock notifications are handled asynchronously by a separate thread, started on
-    /// demand.
-    Asynchronous(Arc<AsyncTask>),
+pub struct AuthorizationManager {
+    async_task: Arc<AsyncTask>,
 }
 
 /// Implementation of the parts of `IKeystoreAuthorization` that track device lock status.
@@ -229,16 +225,12 @@ impl DeviceLockState {
 impl AuthorizationManager {
     /// Create a new instance of Keystore Authorization service.
     pub fn new_native_binder() -> Result<Strong<dyn IKeystoreAuthorization>> {
-        let mgr = if keystore2_flags::async_lock_state() {
-            // Use an `AsyncTask` to handle notifications of authorization state, so Binder
-            // invocations can complete swiftly.
-            let lock_state_task = Arc::new(AsyncTask::new(std::time::Duration::from_secs(5)));
-            ENFORCEMENTS.install_lock_state_task(lock_state_task.clone());
+        // Use an `AsyncTask` to handle notifications of authorization state, so Binder
+        // invocations can complete swiftly.
+        let lock_state_task = Arc::new(AsyncTask::new(std::time::Duration::from_secs(5)));
+        ENFORCEMENTS.install_lock_state_task(lock_state_task.clone());
 
-            Self::Asynchronous(lock_state_task)
-        } else {
-            Self::Synchronous
-        };
+        let mgr = Self { async_task: lock_state_task };
         Ok(BnKeystoreAuthorization::new_binder(
             mgr,
             BinderFeatures { set_requesting_sid: true, ..BinderFeatures::default() },
@@ -247,20 +239,12 @@ impl AuthorizationManager {
 
     /// Act on a lock state notification.
     fn update_lock_state(&self, op: LockStateNotification) {
-        match self {
-            Self::Asynchronous(async_task) => {
-                // Send the notification to the async task to be acted on there.
-                info!("add {op:?} to notification queue");
-                async_task.queue_hi(|_shelf| {
-                    info!("process {op:?} from notification queue");
-                    DeviceLockState::update(op)
-                });
-            }
-            Self::Synchronous => {
-                // Act on the notification operation immediately.
-                DeviceLockState::update(op)
-            }
-        }
+        // Send the notification to the async task to be acted on there.
+        info!("add {op:?} to notification queue");
+        self.async_task.queue_hi(|_shelf| {
+            info!("process {op:?} from notification queue");
+            DeviceLockState::update(op)
+        });
     }
 
     fn add_auth_token(&self, auth_token: &HardwareAuthToken) {

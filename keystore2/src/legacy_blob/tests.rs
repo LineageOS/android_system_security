@@ -21,7 +21,7 @@ use crate::legacy_blob::test_utils::*;
 use anyhow::{anyhow, Result};
 use keystore2_crypto::aes_gcm_decrypt;
 use keystore2_test_utils::TempDir;
-use rand::Rng;
+use rand::prelude::*;
 use std::convert::TryInto;
 use std::ops::Deref;
 use std::string::FromUtf8Error;
@@ -65,7 +65,7 @@ fn decode_encode_alias_test() {
 
     for _i in 0..100 {
         // Any valid UTF-8 string should be en- and decoded without loss.
-        let alias_str = rand::thread_rng().gen::<[char; 20]>().iter().collect::<String>();
+        let alias_str = rand::rng().random::<[char; 20]>().iter().collect::<String>();
         let random_alias = alias_str.as_bytes();
         let encoded = LegacyBlobLoader::encode_alias(&alias_str);
         let decoded = match LegacyBlobLoader::decode_alias(&encoded) {
@@ -224,43 +224,46 @@ fn test_legacy_blobs() -> anyhow::Result<()> {
 
     let legacy_blob_loader = LegacyBlobLoader::new(temp_dir.path());
 
-    if let (Some((Blob { flags, value }, _params)), Some(cert), Some(chain)) =
-        legacy_blob_loader.load_by_uid_alias(AppUid(10223), "authbound", &None)?
-    {
-        assert_eq!(flags, 4);
-        assert_eq!(
-            value,
-            BlobValue::Encrypted {
-                data: USRPKEY_AUTHBOUND_ENC_PAYLOAD.to_vec(),
-                iv: USRPKEY_AUTHBOUND_IV.to_vec(),
-                tag: USRPKEY_AUTHBOUND_TAG.to_vec()
-            }
-        );
-        assert_eq!(&cert[..], LOADED_CERT_AUTHBOUND);
-        assert_eq!(&chain[..], LOADED_CACERT_AUTHBOUND);
-    } else {
-        panic!("");
+    match legacy_blob_loader.load_by_uid_alias(AppUid(10223), "authbound", &None)? {
+        (Some((Blob { flags, value }, _params)), Some(cert), Some(chain)) => {
+            assert_eq!(flags, 4);
+            assert_eq!(
+                value,
+                BlobValue::Encrypted {
+                    data: USRPKEY_AUTHBOUND_ENC_PAYLOAD.to_vec(),
+                    iv: USRPKEY_AUTHBOUND_IV.to_vec(),
+                    tag: USRPKEY_AUTHBOUND_TAG.to_vec()
+                }
+            );
+            assert_eq!(&cert[..], LOADED_CERT_AUTHBOUND);
+            assert_eq!(&chain[..], LOADED_CACERT_AUTHBOUND);
+        }
+        _ => {
+            panic!("");
+        }
     }
 
-    if let (Some((Blob { flags, value: _ }, _params)), Some(cert), Some(chain)) =
-        legacy_blob_loader.load_by_uid_alias(AppUid(10223), "authbound", &None)?
-    {
-        assert_eq!(flags, 4);
-        //assert_eq!(value, BlobValue::Encrypted(..));
-        assert_eq!(&cert[..], LOADED_CERT_AUTHBOUND);
-        assert_eq!(&chain[..], LOADED_CACERT_AUTHBOUND);
-    } else {
-        panic!("");
+    match legacy_blob_loader.load_by_uid_alias(AppUid(10223), "authbound", &None)? {
+        (Some((Blob { flags, value: _ }, _params)), Some(cert), Some(chain)) => {
+            assert_eq!(flags, 4);
+            //assert_eq!(value, BlobValue::Encrypted(..));
+            assert_eq!(&cert[..], LOADED_CERT_AUTHBOUND);
+            assert_eq!(&chain[..], LOADED_CACERT_AUTHBOUND);
+        }
+        _ => {
+            panic!("");
+        }
     }
-    if let (Some((Blob { flags, value }, _params)), Some(cert), Some(chain)) =
-        legacy_blob_loader.load_by_uid_alias(AppUid(10223), "non_authbound", &None)?
-    {
-        assert_eq!(flags, 0);
-        assert_eq!(value, BlobValue::Decrypted(LOADED_USRPKEY_NON_AUTHBOUND.try_into()?));
-        assert_eq!(&cert[..], LOADED_CERT_NON_AUTHBOUND);
-        assert_eq!(&chain[..], LOADED_CACERT_NON_AUTHBOUND);
-    } else {
-        panic!("");
+    match legacy_blob_loader.load_by_uid_alias(AppUid(10223), "non_authbound", &None)? {
+        (Some((Blob { flags, value }, _params)), Some(cert), Some(chain)) => {
+            assert_eq!(flags, 0);
+            assert_eq!(value, BlobValue::Decrypted(LOADED_USRPKEY_NON_AUTHBOUND.try_into()?));
+            assert_eq!(&cert[..], LOADED_CERT_NON_AUTHBOUND);
+            assert_eq!(&chain[..], LOADED_CACERT_NON_AUTHBOUND);
+        }
+        _ => {
+            panic!("");
+        }
     }
 
     legacy_blob_loader

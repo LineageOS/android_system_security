@@ -29,6 +29,8 @@ use android_hardware_security_keymint::aidl::android::hardware::security::keymin
     KeyPurpose::KeyPurpose, SecurityLevel::SecurityLevel, MlDsaVariant::MlDsaVariant,
 };
 use android_hardware_gatekeeper::aidl::android::hardware::gatekeeper::{
+    GatekeeperEnrollResponse::GatekeeperEnrollResponse,
+    GatekeeperVerifyResponse::GatekeeperVerifyResponse,
     IGatekeeper::IGatekeeper, IGatekeeper::ERROR_RETRY_TIMEOUT,
 };
 use android_system_keystore2::aidl::android::system::keystore2::{
@@ -90,10 +92,48 @@ fn get_gatekeeper() -> Option<binder::Strong<dyn IGatekeeper>> {
     binder::get_interface("android.hardware.gatekeeper.IGatekeeper/default").ok()
 }
 
-/// Indicate whether a Gatekeeper result indicates a delayed-retry is needed.
-fn is_gk_retry<T: std::fmt::Debug>(result: &BinderResult<T>) -> bool {
-    matches!(result, Err(s) if s.exception_code() == ExceptionCode::SERVICE_SPECIFIC
-                 && s.service_specific_error() == ERROR_RETRY_TIMEOUT)
+/// Indicate whether a Gatekeeper result indicates a delayed-retry is needed (and for how long).
+fn is_gk_enroll_retry(result: &BinderResult<GatekeeperEnrollResponse>) -> Option<Duration> {
+    match result {
+        Err(s) => {
+            if s.exception_code() == ExceptionCode::SERVICE_SPECIFIC
+                && s.service_specific_error() == ERROR_RETRY_TIMEOUT
+            {
+                Some(Duration::from_secs(1))
+            } else {
+                None
+            }
+        }
+        Ok(r) => {
+            if r.statusCode == ERROR_RETRY_TIMEOUT {
+                Some(Duration::from_millis(r.timeoutMs.try_into().unwrap()))
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// Indicate whether a Gatekeeper result indicates a delayed-retry is needed (and for how long).
+fn is_gk_verify_retry(result: &BinderResult<GatekeeperVerifyResponse>) -> Option<Duration> {
+    match result {
+        Err(s) => {
+            if s.exception_code() == ExceptionCode::SERVICE_SPECIFIC
+                && s.service_specific_error() == ERROR_RETRY_TIMEOUT
+            {
+                Some(Duration::from_secs(1))
+            } else {
+                None
+            }
+        }
+        Ok(r) => {
+            if r.statusCode == ERROR_RETRY_TIMEOUT {
+                Some(Duration::from_millis(r.timeoutMs.try_into().unwrap()))
+            } else {
+                None
+            }
+        }
+    }
 }
 
 fn abort_op(result: binder::Result<CreateOperationResponse>) {
@@ -134,8 +174,8 @@ impl TestUser {
             // AIDL Gatekeeper is available, so enroll a password.
             loop {
                 let result = gk.enroll(user_id, &[], &[], GK_PASSWORD);
-                if is_gk_retry(&result) {
-                    sleep(Duration::from_secs(1));
+                if let Some(delay) = is_gk_enroll_retry(&result) {
+                    sleep(delay);
                     continue;
                 }
                 let rsp = result.expect("gk.enroll() failed");
@@ -153,8 +193,8 @@ impl TestUser {
         let Some(gk) = &self.gk else { return None };
         loop {
             let result = gk.verify(self.id, challenge, &self.gk_handle, GK_PASSWORD);
-            if is_gk_retry(&result) {
-                sleep(Duration::from_secs(1));
+            if let Some(delay) = is_gk_verify_retry(&result) {
+                sleep(delay);
                 continue;
             }
             let rsp = result.expect("gk.verify failed");
@@ -370,20 +410,30 @@ fn test_auth_bound_timeout_failure() {
             .digest(Digest::SHA_2_256)
             .ec_curve(EcCurve::P_256);
 
-        let KeyMetadata { key, .. } = sec_level
-            .generateKey(
-                &KeyDescriptor {
-                    domain: Domain::APP,
-                    nspace: -1,
-                    alias: Some("auth-bound-timeout-2".to_string()),
-                    blob: None,
-                },
-                None,
-                &params,
-                0,
-                b"entropy",
-            )
-            .context("key generation failed")?;
+        let result = sec_level.generateKey(
+            &KeyDescriptor {
+                domain: Domain::APP,
+                nspace: -1,
+                alias: Some("auth-bound-timeout-2".to_string()),
+                blob: None,
+            },
+            None,
+            &params,
+            0,
+            b"entropy",
+        );
+
+        let Ok(KeyMetadata { key, .. }) = result else {
+            // Some Key{master,Mint} implementations reject an attempt to create a key that has no
+            // valid SID values in it.
+            info!("key generation failed {result:?}, skipping test");
+            writer.send(&BarrierReached {}); // A done.
+            reader.recv(); // wait for B
+            writer.send(&BarrierReached {}); // B done.
+            reader.recv(); // wait for C
+            writer.send(&BarrierReached {}); // C done.
+            return Ok(());
+        };
         info!("A: created auth-timeout key {key:?} bound to sids {bio_fake_sid1}, {bio_fake_sid2}");
 
         // No HATs so cannot create an operation using the key.

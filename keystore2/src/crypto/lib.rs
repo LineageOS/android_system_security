@@ -22,7 +22,8 @@ use keystore2_crypto_bindgen::{
     extractSubjectFromCertificate, hmacSha256, randomBytes, AES_gcm_decrypt, AES_gcm_encrypt,
     ECDHComputeKey, ECKEYGenerateKey, ECKEYMarshalPrivateKey, ECKEYParsePrivateKey,
     ECPOINTOct2Point, ECPOINTPoint2Oct, EC_KEY_free, EC_KEY_get0_public_key, EC_POINT_free,
-    HKDFExpand, HKDFExtract, EC_KEY, EC_POINT, EVP_MAX_MD_SIZE, PBKDF2,
+    HKDFExpandSha256, HKDFExpandSha512, HKDFExtractSha256, HKDFExtractSha512, EC_KEY, EC_POINT,
+    EVP_MAX_MD_SIZE, PBKDF2,
 };
 use std::convert::TryFrom;
 use std::convert::TryInto;
@@ -233,11 +234,17 @@ impl<'a> Password<'a> {
         Ok(result)
     }
 
-    /// Derives a key from the given high-entropy synthetic password and salt, using HKDF.
-    pub fn derive_key_hkdf(&self, salt: &[u8], out_len: usize) -> Result<ZVec, Error> {
-        let prk = hkdf_extract(self.get_key(), salt)?;
+    /// Derives a key from the given high-entropy synthetic password and salt, using HKDF with
+    /// the specified SHA variant.
+    pub fn derive_key_hkdf(
+        &self,
+        salt: &[u8],
+        out_len: usize,
+        sha_variant: ShaVariant,
+    ) -> Result<ZVec, Error> {
+        let prk = hkdf_extract(self.get_key(), salt, sha_variant)?;
         let info = [];
-        hkdf_expand(out_len, &prk, &info)
+        hkdf_expand(out_len, &prk, &info, sha_variant)
     }
 
     /// Try to make another Password object with the same data.
@@ -246,22 +253,57 @@ impl<'a> Password<'a> {
     }
 }
 
-/// Calls the boringssl HKDF_extract function.
-pub fn hkdf_extract(secret: &[u8], salt: &[u8]) -> Result<ZVec, Error> {
+/// SHA-2 variant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShaVariant {
+    /// SHA-256
+    Sha256,
+    /// SHA-512
+    Sha512,
+}
+
+impl ShaVariant {
+    /// Returns the string representation of the SHA variant.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Sha256 => "SHA-256",
+            Self::Sha512 => "SHA-512",
+        }
+    }
+}
+
+impl std::fmt::Display for ShaVariant {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Calls the boringssl HKDF_extract function using the specified SHA variant.
+pub fn hkdf_extract(secret: &[u8], salt: &[u8], sha_variant: ShaVariant) -> Result<ZVec, Error> {
     let max_size: usize = EVP_MAX_MD_SIZE.try_into().unwrap();
     let mut buf = ZVec::new(max_size)?;
     let mut out_len = 0;
     // Safety: HKDF_extract writes at most EVP_MAX_MD_SIZE bytes.
     // Secret and salt point to valid buffers.
     let result = unsafe {
-        HKDFExtract(
-            buf.as_mut_ptr(),
-            &mut out_len,
-            secret.as_ptr(),
-            secret.len(),
-            salt.as_ptr(),
-            salt.len(),
-        )
+        match sha_variant {
+            ShaVariant::Sha256 => HKDFExtractSha256(
+                buf.as_mut_ptr(),
+                &mut out_len,
+                secret.as_ptr(),
+                secret.len(),
+                salt.as_ptr(),
+                salt.len(),
+            ),
+            ShaVariant::Sha512 => HKDFExtractSha512(
+                buf.as_mut_ptr(),
+                &mut out_len,
+                secret.as_ptr(),
+                secret.len(),
+                salt.as_ptr(),
+                salt.len(),
+            ),
+        }
     };
     if !result {
         return Err(Error::HKDFExtractFailed);
@@ -276,13 +318,35 @@ pub fn hkdf_extract(secret: &[u8], salt: &[u8]) -> Result<ZVec, Error> {
     Ok(buf)
 }
 
-/// Calls the boringssl HKDF_expand function.
-pub fn hkdf_expand(out_len: usize, prk: &[u8], info: &[u8]) -> Result<ZVec, Error> {
+/// Calls the boringssl HKDF_expand function using the specified SHA variant.
+pub fn hkdf_expand(
+    out_len: usize,
+    prk: &[u8],
+    info: &[u8],
+    sha_variant: ShaVariant,
+) -> Result<ZVec, Error> {
     let mut buf = ZVec::new(out_len)?;
     // Safety: HKDF_expand writes out_len bytes to the buffer.
     // prk and info are valid buffers.
     let result = unsafe {
-        HKDFExpand(buf.as_mut_ptr(), out_len, prk.as_ptr(), prk.len(), info.as_ptr(), info.len())
+        match sha_variant {
+            ShaVariant::Sha256 => HKDFExpandSha256(
+                buf.as_mut_ptr(),
+                out_len,
+                prk.as_ptr(),
+                prk.len(),
+                info.as_ptr(),
+                info.len(),
+            ),
+            ShaVariant::Sha512 => HKDFExpandSha512(
+                buf.as_mut_ptr(),
+                out_len,
+                prk.as_ptr(),
+                prk.len(),
+                info.as_ptr(),
+                info.len(),
+            ),
+        }
     };
     if !result {
         return Err(Error::HKDFExpandFailed);
@@ -419,7 +483,7 @@ pub fn ec_key_parse_private_key(buf: &[u8]) -> Result<ECKey, Error> {
 }
 
 /// Calls the boringssl EC_KEY_get0_public_key function.
-pub fn ec_key_get0_public_key(key: &ECKey) -> BorrowedECPoint {
+pub fn ec_key_get0_public_key(key: &ECKey) -> BorrowedECPoint<'_> {
     // Safety: The key is valid.
     // This returns a pointer to a key, so we create an immutable variant.
     BorrowedECPoint { data: unsafe { EC_KEY_get0_public_key(key.0) }, phantom: PhantomData }
@@ -584,12 +648,20 @@ mod tests {
 
     #[test]
     fn test_hkdf() {
-        let result = hkdf_extract(&[0; 16], &[0; 16]);
-        assert!(result.is_ok());
-        for out_len in 4..=8 {
-            let result = hkdf_expand(out_len, &[0; 16], &[0; 16]);
+        for sha_variant in [ShaVariant::Sha256, ShaVariant::Sha512] {
+            let result = hkdf_extract(&[0; 16], &[0; 16], sha_variant);
             assert!(result.is_ok());
-            assert_eq!(result.unwrap().len(), out_len);
+            let prk = result.unwrap();
+            let expected_len = match sha_variant {
+                ShaVariant::Sha256 => 32,
+                ShaVariant::Sha512 => 64,
+            };
+            assert_eq!(prk.len(), expected_len);
+            for out_len in 4..=8 {
+                let result = hkdf_expand(out_len, &[0; 16], &[0; 16], sha_variant);
+                assert!(result.is_ok());
+                assert_eq!(result.unwrap().len(), out_len);
+            }
         }
     }
 

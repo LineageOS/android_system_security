@@ -17,11 +17,13 @@
 package android.security.metrics;
 
 import android.security.metrics.Algorithm;
+import android.security.metrics.AuthTimeout;
 import android.security.metrics.HardwareAuthenticatorType;
 import android.security.metrics.SecurityLevel;
 
 /**
- * Atom that stores the UID and the security level of the created key.
+ * Atom that stores information about a generated key, including the UID that
+ * requested the key generation.
  * @hide
  */
 @RustDerive(Clone=true, Eq=true, PartialEq=true, Ord=true, PartialOrd=true, Hash=true)
@@ -31,4 +33,5 @@ parcelable KeyCreationPerUid {
     Algorithm algorithm;
     HardwareAuthenticatorType user_auth_type;
     boolean attestation_requested;
+    AuthTimeout auth_timeout;
 }

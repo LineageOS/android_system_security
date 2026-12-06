@@ -150,21 +150,23 @@ fn test_mldsa_generate_attested() {
     }
 
     let alias = "generated_mldsa_key";
-    let metadata = key_generations::generate_attested_mldsa_key(
+    let Some(metadata) = key_generations::generate_attested_mldsa_key(
         &sl,
         Domain::APP,
         -1,
         Some(alias.to_string()),
         MlDsaVariant::ML_DSA_65,
     )
-    .unwrap();
+    .unwrap() else {
+        return;
+    };
     assert!(metadata.certificateChain.is_some());
 
     let cert_data = metadata.certificate.as_ref().unwrap();
     let cert = Certificate::from_der(cert_data).expect("failed to parse X509 cert");
     assert_eq!(
         cert.tbs_certificate.subject_public_key_info.algorithm.oid,
-        // OID value from draft-ietf-lamps-dilithium-certificates-13 section 2
+        // OID value from RFC 9881 section 2
         x509_cert::spki::ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.3.18")
     );
     let exts = cert.tbs_certificate.extensions.expect("no X.509 extensions");
